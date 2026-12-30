@@ -178,7 +178,7 @@ Plans:
 | 4. Sync, Invalidation & Impact | 3/3 | Complete | 2026-12-30 |
 | 5. Context Optimization & Evals | 2/2 | Complete | 2026-12-30 |
 | 6. Visual Intelligence & Analytics | 3/3 | Complete | 2026-12-30 |
-| 7. Hardening & Production v1 | 0/TBD | Not started | - |
+| 7. Hardening & Production v1 | 0/3 | Planned | - |
 
 ## Explicitly Deferred (Post-v1 / YAGNI)
 
@@ -188,5 +188,6 @@ Plans:
 - Temporal, Kafka, Qdrant, dedicated graph DB, microservices
 - Auto-merging or unapproved code edits
 - Langfuse (defer until LLM summarization/compression ships)
+
 
 
