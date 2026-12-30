@@ -156,7 +156,17 @@ Plans:
 **Requirements**: [REQ-006, REQ-007, REQ-018, NFR-010]
 **Success Criteria** (what must be TRUE):
   1. All PRD §16 and TRD §23 technical completion gates pass under load and security audit.
-**Plans**: TBD
+**Plans**: 3 plans
+
+Plans:
+**Wave 1**
+- [ ] 07-01: Searchable/exportable audit log, retention policies, tombstoning & erasure (Alembic 0005)
+
+**Wave 2** *(blocked on Wave 1)*
+- [ ] 07-02: Optional SCIP JSON edges, security headers/rate limit, prompt-injection regression tests
+
+**Wave 3** *(blocked on Wave 2)*
+- [ ] 07-03: Playwright+axe E2E, audit UI, load test, runbooks & CI gate
 
 ## Progress
 
@@ -178,4 +188,5 @@ Plans:
 - Temporal, Kafka, Qdrant, dedicated graph DB, microservices
 - Auto-merging or unapproved code edits
 - Langfuse (defer until LLM summarization/compression ships)
+
 
