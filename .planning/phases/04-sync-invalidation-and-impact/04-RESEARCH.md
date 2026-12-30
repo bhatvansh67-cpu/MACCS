@@ -595,12 +595,9 @@ elif x_github_event == "pull_request":
 
 ---
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Agent API Key Scope Requirement on `/api/v1/impact/*`**
-   - **What we know:** `ApiKeyCreate.scopes` defaults to `["repo:read", "context:read"]` `[VERIFIED: backend/app/schemas/agents.py:29]`, and `test_context_and_checkpoints.py` issues agent keys with `["repo:read", "context:read", "context:write", "checkpoint:read", "checkpoint:write"]` `[VERIFIED: backend/tests/test_context_and_checkpoints.py:62-68]`.
-   - **What's unclear:** Whether `/api/v1/impact/*` should invent a brand-new `"impact:read"` / `"impact:write"` scope string that pre-existing agent keys don't carry.
-   - **Recommendation:** Enforce `require_repo_access(actor, org_id, repo_id, required_scope="context:read")` on both `GET /api/v1/impact/{repository_id}` and `POST /api/v1/impact/{impact_id}/acknowledge` (optionally also permitting `"impact:read"` / `"impact:write"` if present). Every agent authorized to read context can inspect and acknowledge its own impact warnings without breaking existing key fixtures.
+1. **Agent API Key Scope Requirement on `/api/v1/impact/*`** — RESOLVED: Enforce `require_repo_access(actor, org_id, repo_id, required_scope="context:read")` on both `GET /api/v1/impact/{repository_id}` and `POST /api/v1/impact/{impact_id}/acknowledge` (`ApiKeyCreate.scopes` defaults to `["repo:read", "context:read"]` `[VERIFIED: backend/app/schemas/agents.py:29]`). Every agent authorized to read context can inspect and acknowledge its own impact warnings without breaking existing key fixtures.
 
 ---
 
