@@ -5,6 +5,7 @@ from app.models.context import (
     Checkpoint,
     CheckpointEntityLink,
     ContextConflict,
+    ContextEmbedding,
     ContextEntityLink,
     ContextRecord,
 )
@@ -45,6 +46,7 @@ __all__ = [
     "CodeEntity",
     "Commit",
     "ContextConflict",
+    "ContextEmbedding",
     "ContextEntityLink",
     "ContextRecord",
     "DependencyEdge",

@@ -1270,6 +1270,11 @@
             ],
             "title": "Commit Sha"
           },
+          "compress": {
+            "default": true,
+            "title": "Compress",
+            "type": "boolean"
+          },
           "files": {
             "items": {
               "type": "string"
@@ -1283,6 +1288,18 @@
             "minimum": 1.0,
             "title": "Max Items",
             "type": "integer"
+          },
+          "previous_package_version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Package Version"
           },
           "repository_id": {
             "format": "uuid",
@@ -1301,6 +1318,23 @@
             "maxLength": 2000,
             "title": "Task",
             "type": "string"
+          },
+          "token_budget": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Budget"
+          },
+          "use_cache": {
+            "default": true,
+            "title": "Use Cache",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1311,6 +1345,18 @@
       },
       "ContextRetrieveResponse": {
         "properties": {
+          "delta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta"
+          },
           "impact_warnings": {
             "items": {
               "additionalProperties": true,
@@ -1334,6 +1380,11 @@
             },
             "title": "Matched Symbols",
             "type": "array"
+          },
+          "package_version": {
+            "default": "",
+            "title": "Package Version",
+            "type": "string"
           },
           "repository_snapshot": {
             "additionalProperties": true,

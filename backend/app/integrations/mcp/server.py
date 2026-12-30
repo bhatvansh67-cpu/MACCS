@@ -74,6 +74,10 @@ def build_mcp_server(
         files: list[str] | None = None,
         symbols: list[str] | None = None,
         max_items: int = 20,
+        token_budget: int | None = None,
+        previous_package_version: str | None = None,
+        compress: bool = True,
+        use_cache: bool = True,
     ) -> dict[str, Any]:
         """Retrieve task-aware, branch-isolated context with provenance and token estimates."""
         body: dict[str, Any] = {
@@ -84,6 +88,10 @@ def build_mcp_server(
             "files": files or [],
             "symbols": symbols or [],
             "max_items": max_items,
+            "token_budget": token_budget,
+            "previous_package_version": previous_package_version,
+            "compress": compress,
+            "use_cache": use_cache,
         }
         res: dict[str, Any] = await _request("POST", "/api/v1/contexts/retrieve", json_body=body)
         return res

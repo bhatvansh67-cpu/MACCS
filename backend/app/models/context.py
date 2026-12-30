@@ -9,6 +9,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Index,
+    Integer,
     String,
     Text,
     UniqueConstraint,
@@ -187,3 +188,25 @@ class CheckpointEntityLink(UUIDPrimaryKeyMixin, Base):
     entity_id: Mapped[UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("code_entities.id", ondelete="CASCADE"), nullable=False
     )
+
+
+class ContextEmbedding(UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "context_embeddings"
+    __table_args__ = (
+        UniqueConstraint("context_record_id", "model", name="uq_context_embedding_record_model"),
+        Index("ix_context_embeddings_org_repo", "organization_id", "repository_id"),
+    )
+
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    repository_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("repositories.id", ondelete="CASCADE"), nullable=False
+    )
+    context_record_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("context_records.id", ondelete="CASCADE"), nullable=False
+    )
+    model: Mapped[str] = mapped_column(String(128), nullable=False)
+    dimensions: Mapped[int] = mapped_column(Integer, nullable=False)
+    vector_json: Mapped[list[float]] = mapped_column(JSONType, nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

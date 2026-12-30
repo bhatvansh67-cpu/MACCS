@@ -64,10 +64,16 @@ class ContextRetrieveRequest(BaseModel):
     files: list[str] = Field(default_factory=list)
     symbols: list[str] = Field(default_factory=list)
     max_items: int = Field(default=20, ge=1, le=100)
+    token_budget: int | None = Field(default=None, ge=1)
+    previous_package_version: str | None = Field(default=None, max_length=64)
+    compress: bool = True
+    use_cache: bool = True
 
 
 class ContextRetrieveResponse(BaseModel):
     repository_snapshot: dict[str, Any]
+    package_version: str = ""
+    delta: dict[str, Any] | None = None
     items: list[dict[str, Any]]
     matched_symbols: list[dict[str, Any]]
     warnings: list[str]

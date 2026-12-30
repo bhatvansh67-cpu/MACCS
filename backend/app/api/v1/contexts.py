@@ -172,6 +172,10 @@ async def retrieve_context(
         files=payload.files,
         symbols=payload.symbols,
         max_items=payload.max_items,
+        token_budget=payload.token_budget,
+        previous_package_version=payload.previous_package_version,
+        compress=payload.compress,
+        use_cache=payload.use_cache,
     )
     return ContextRetrieveResponse(**result)
 

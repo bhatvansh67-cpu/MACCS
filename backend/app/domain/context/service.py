@@ -1,5 +1,6 @@
 """Shared context domain service: secret scanning, verification rules, history, and retrieval."""
 
+import hashlib
 import json
 import re
 import time
@@ -10,6 +11,7 @@ from uuid import UUID
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.logging import request_id_var
 from app.core.permissions import ActorContext, require_org_member, require_repo_access
 from app.domain.impact.service import (
@@ -17,9 +19,17 @@ from app.domain.impact.service import (
     evaluate_context_freshness_batch,
     list_impact_warnings,
 )
+from app.intelligence.compression import (
+    apply_token_budget,
+    compress_item_text,
+    compute_package_version,
+    retrieval_cache,
+)
+from app.intelligence.embeddings import cosine_similarity, embed_texts
+from app.intelligence.retrieval import deduplicate_candidates, score_candidate
 from app.intelligence.snapshot import scan_for_secrets
 from app.intelligence.token_estimator import ESTIMATION_METHOD, estimate_tokens
-from app.models.context import ContextEntityLink, ContextRecord
+from app.models.context import ContextEmbedding, ContextEntityLink, ContextRecord
 from app.models.enums import ContextType, FreshnessStatus, SourceType, VerificationStatus
 from app.models.graph import Branch, CodeEntity
 from app.models.identity import Repository
@@ -182,6 +192,22 @@ async def create_context_record(
         )
         linked_ids.append(ent.id)
 
+    settings = get_settings()
+    if settings.embedding_provider != "none":
+        vectors = await embed_texts([f"{title}\n{content}"], settings)
+        if vectors:
+            db.add(
+                ContextEmbedding(
+                    organization_id=repository.organization_id,
+                    repository_id=repository.id,
+                    context_record_id=record.id,
+                    model=settings.embedding_model,
+                    dimensions=len(vectors[0]),
+                    vector_json=vectors[0],
+                    created_at=_utcnow(),
+                )
+            )
+
     await db.commit()
     await db.refresh(record)
     return record, linked_ids
@@ -219,17 +245,73 @@ async def retrieve_context_package(
     files: list[str],
     symbols: list[str],
     max_items: int = 20,
+    token_budget: int | None = None,
+    previous_package_version: str | None = None,
+    compress: bool = True,
+    use_cache: bool = True,
 ) -> dict[str, Any]:
-    """Exact file/symbol + Postgres FTS (SQLite LIKE fallback) bounded context package."""
+    """Hybrid exact + FTS + vector retrieval with ranking, dedup, compression, budget & delta."""
     started = time.perf_counter()
     require_repo_access(
         actor, repository.organization_id, repository.id, required_scope="context:read"
     )
-
-    branch = await resolve_branch(db, repository.id, branch_name or repository.default_branch)
+    settings = get_settings()
+    effective_branch = branch_name or repository.default_branch
+    branch = await resolve_branch(db, repository.id, effective_branch)
     target_commit = commit_sha or (
         branch.last_indexed_commit_sha if branch else repository.last_indexed_commit
     )
+
+    q_fp = hashlib.sha256(
+        json.dumps(
+            [
+                task,
+                sorted(files),
+                sorted(symbols),
+                max_items,
+                token_budget,
+                compress,
+                str(actor.agent_id or actor.user_id or ""),
+            ],
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()[:16]
+    cache_key = (
+        f"{repository.organization_id}:{repository.id}:{effective_branch}:"
+        f"{target_commit or ''}:{q_fp}"
+    )
+    if use_cache and previous_package_version is None:
+        cached = retrieval_cache.get(cache_key)
+        if cached is not None:
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            out_cached = {
+                **cached,
+                "token_metadata": {
+                    **cached["token_metadata"],
+                    "cache_hit": True,
+                    "latency_ms": latency_ms,
+                },
+            }
+            db.add(
+                RetrievalEvent(
+                    organization_id=repository.organization_id,
+                    repository_id=repository.id,
+                    branch_name=effective_branch,
+                    commit_sha=target_commit,
+                    agent_id=actor.agent_id,
+                    request_id=request_id_var.get(),
+                    package_version=out_cached["package_version"],
+                    candidate_count=0,
+                    selected_record_ids=[i["id"] for i in out_cached["items"]],
+                    estimated_tokens=out_cached["token_metadata"]["estimated_tokens"],
+                    actual_tokens=None,
+                    cache_hit=True,
+                    latency_ms=latency_ms,
+                    created_at=_utcnow(),
+                )
+            )
+            await db.commit()
+            return out_cached
 
     # Branch isolation: include records on target branch OR repo-wide records (branch_id IS NULL).
     base = select(ContextRecord).where(
@@ -305,30 +387,62 @@ async def retrieve_context_package(
             if hits > 0:
                 fts_scores[rec.id] = float(hits) / max(1, len(terms))
 
-    # Rank: exact link > verified > FTS relevance > recency.
-    scored: list[tuple[float, ContextRecord]] = []
-    for rec in all_candidates:
-        score = 0.0
-        if rec.id in exact_record_ids:
-            score += 10.0
-        if rec.id in fts_scores:
-            score += fts_scores[rec.id] * 5.0
-        if rec.verification_status == VerificationStatus.VERIFIED:
-            score += 1.0
-        if score > 0.0 or not task.strip():
-            scored.append((score, rec))
+    # 3. Vector similarity scores (tenant-scoped embeddings).
+    vec_scores: dict[UUID, float] = {}
+    if settings.embedding_provider != "none" and task.strip() and all_candidates:
+        q_vecs = await embed_texts([task], settings)
+        if q_vecs:
+            q_vec = q_vecs[0]
+            emb_rows = (
+                (
+                    await db.execute(
+                        select(ContextEmbedding).where(
+                            ContextEmbedding.organization_id == repository.organization_id,
+                            ContextEmbedding.repository_id == repository.id,
+                            ContextEmbedding.model == settings.embedding_model,
+                            ContextEmbedding.context_record_id.in_([r.id for r in all_candidates]),
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for emb in emb_rows:
+                sim = cosine_similarity(q_vec, emb.vector_json)
+                if sim > 0.0:
+                    vec_scores[emb.context_record_id] = sim
 
-    scored.sort(key=lambda pair: (pair[0], pair[1].created_at), reverse=True)
-    selected = [rec for _, rec in scored[:max_items]]
-
-    freshness_map = await evaluate_context_freshness_batch(
+    # Batch freshness up front for weighted ranking (hard gates already applied above).
+    all_freshness = await evaluate_context_freshness_batch(
         db,
         repository=repository,
-        records=selected,
+        records=all_candidates,
         branch_name=branch_name,
         target_commit=target_commit,
         actor=actor,
     )
+
+    # Rank: exact link + dep distance + FTS + vector + freshness + verification + provenance.
+    scored: list[tuple[float, ContextRecord]] = []
+    for rec in all_candidates:
+        is_exact = rec.id in exact_record_ids
+        fts_s = fts_scores.get(rec.id, 0.0)
+        vec_s = vec_scores.get(rec.id, 0.0)
+        if not is_exact and fts_s == 0.0 and vec_s <= 0.0 and task.strip():
+            continue
+        score = score_candidate(
+            rec,
+            is_exact=is_exact,
+            fts_score=fts_s,
+            vector_score=vec_s,
+            freshness=all_freshness.get(rec.id, FreshnessStatus.UNKNOWN),
+        )
+        scored.append((score, rec))
+
+    scored.sort(key=lambda pair: (pair[0], pair[1].created_at), reverse=True)
+    deduped = deduplicate_candidates(scored)
+    selected = [rec for _, rec in deduped[:max_items]]
+    freshness_map = all_freshness
     relevant_keys: set[str] = set(target_stable_keys)
     for e in matched_entities:
         relevant_keys.add(f"file:{e.file_path}")
@@ -360,20 +474,21 @@ async def retrieve_context_package(
     )
 
     items: list[dict[str, Any]] = []
-    total_tokens = 0
+    baseline_tokens = 0
     for rec in selected:
         freshness = freshness_map.get(rec.id, FreshnessStatus.UNKNOWN)
-        item_text = f"{rec.title}\n{rec.content}"
-        total_tokens += estimate_tokens(item_text)
+        raw_content = rec.content
+        baseline_tokens += estimate_tokens(f"{rec.title}\n{raw_content}")
+        final_content = compress_item_text(raw_content) if compress else raw_content
         items.append(
             {
                 "id": str(rec.id),
                 "context_type": rec.context_type.value,
                 "title": rec.title,
-                "content": rec.content,
+                "content": final_content,
                 "verification_status": rec.verification_status.value,
                 "freshness_status": freshness.value,
-                "match_reason": "exact_entity" if rec.id in exact_record_ids else "fts",
+                "match_reason": "exact_entity" if rec.id in exact_record_ids else "hybrid",
                 "source": {
                     "type": rec.source_type.value,
                     "reference": rec.source_reference,
@@ -382,6 +497,13 @@ async def retrieve_context_package(
                 },
             }
         )
+
+    # Account for raw un-deduplicated candidate text in baseline comparison.
+    if len(all_candidates) > len(selected):
+        baseline_tokens = sum(estimate_tokens(f"{r.title}\n{r.content}") for r in all_candidates)
+
+    items, budget_warnings = apply_token_budget(items, token_budget, estimate_fn=estimate_tokens)
+    total_tokens = sum(estimate_tokens(f"{i['title']}\n{i['content']}") for i in items)
 
     # Also include direct matched symbols summary so agents get deterministic code signatures.
     symbols_out = [
@@ -396,10 +518,43 @@ async def retrieve_context_package(
         }
         for e in matched_entities[:25]
     ]
-    total_tokens += estimate_tokens(json.dumps(symbols_out))
+    sym_tokens = estimate_tokens(json.dumps(symbols_out))
+    total_tokens += sym_tokens
+    baseline_tokens += sym_tokens
+    savings = max(0, baseline_tokens - total_tokens)
     latency_ms = int((time.perf_counter() - started) * 1000)
 
-    warnings: list[str] = []
+    item_digests = [
+        (
+            i["id"],
+            hashlib.sha256(
+                f"{i['title']}\n{i['content']}\n{i['freshness_status']}".encode()
+            ).hexdigest()[:12],
+        )
+        for i in items
+    ]
+    package_version = compute_package_version(
+        str(repository.id), effective_branch, target_commit, item_digests
+    )
+
+    delta: dict[str, Any] | None = None
+    if previous_package_version is not None:
+        if previous_package_version == package_version:
+            delta = {
+                "previous_package_version": previous_package_version,
+                "changed": False,
+                "unchanged_ids": [i["id"] for i in items],
+                "added_ids": [],
+            }
+        else:
+            delta = {
+                "previous_package_version": previous_package_version,
+                "changed": True,
+                "unchanged_ids": [],
+                "added_ids": [i["id"] for i in items],
+            }
+
+    warnings: list[str] = list(budget_warnings)
     if any(i["freshness_status"] == FreshnessStatus.INVALIDATED.value for i in items):
         warnings.append("One or more returned items are marked invalidated.")
     if any(i["freshness_status"] == FreshnessStatus.NEEDS_REVALIDATION.value for i in items):
@@ -411,35 +566,17 @@ async def retrieve_context_package(
     if any(i["verification_status"] == VerificationStatus.CONFLICTED.value for i in items):
         warnings.append("One or more returned items are conflicted; human review required.")
 
-    db.add(
-        RetrievalEvent(
-            organization_id=repository.organization_id,
-            repository_id=repository.id,
-            branch_name=branch_name or repository.default_branch,
-            commit_sha=target_commit,
-            agent_id=actor.agent_id,
-            request_id=request_id_var.get(),
-            package_version="v1",
-            candidate_count=candidate_count,
-            selected_record_ids=[str(r.id) for r in selected],
-            estimated_tokens=total_tokens,
-            actual_tokens=None,
-            cache_hit=False,
-            latency_ms=latency_ms,
-            created_at=_utcnow(),
-        )
-    )
-    await db.commit()
-
-    return {
+    response_payload: dict[str, Any] = {
         "repository_snapshot": {
             "repository_id": str(repository.id),
-            "branch": branch_name or repository.default_branch,
+            "branch": effective_branch,
             "commit_sha": target_commit,
             "index_watermark": branch.last_indexed_commit_sha
             if branch
             else repository.last_indexed_commit,
         },
+        "package_version": package_version,
+        "delta": delta,
         "items": items,
         "matched_symbols": symbols_out,
         "warnings": warnings,
@@ -450,7 +587,33 @@ async def retrieve_context_package(
             "estimated_tokens": total_tokens,
             "estimation_method": ESTIMATION_METHOD,
             "actual_tokens": None,
-            "baseline_tokens": None,
-            "savings": None,
+            "baseline_tokens": baseline_tokens,
+            "savings": savings,
+            "cache_hit": False,
+            "latency_ms": latency_ms,
         },
     }
+
+    if use_cache:
+        retrieval_cache.set(cache_key, response_payload)
+
+    db.add(
+        RetrievalEvent(
+            organization_id=repository.organization_id,
+            repository_id=repository.id,
+            branch_name=effective_branch,
+            commit_sha=target_commit,
+            agent_id=actor.agent_id,
+            request_id=request_id_var.get(),
+            package_version=package_version,
+            candidate_count=candidate_count,
+            selected_record_ids=[i["id"] for i in items],
+            estimated_tokens=total_tokens,
+            actual_tokens=None,
+            cache_hit=False,
+            latency_ms=latency_ms,
+            created_at=_utcnow(),
+        )
+    )
+    await db.commit()
+    return response_payload

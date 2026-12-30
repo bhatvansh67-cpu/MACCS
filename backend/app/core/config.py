@@ -43,6 +43,12 @@ class Settings(BaseSettings):
     impact_max_depth: int = 3
     worker_poll_interval_seconds: float = 2.0
 
+    embedding_provider: Literal["none", "local_hash", "openai_compat"] = "local_hash"
+    embedding_model: str = "text-embedding-3-small"
+    embedding_dim: int = 128
+    embedding_api_key: str = ""
+    embedding_base_url: str = "https://api.openai.com/v1"
+
     frontend_url: str = "http://localhost:3000"
 
     maccs_dev_seed: bool = False
