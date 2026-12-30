@@ -93,6 +93,66 @@ export interface ActivityResponse {
   }[];
 }
 
+export interface SubgraphNode {
+  id: string;
+  label: string;
+  entity_type: string;
+  file_path: string;
+  changed: boolean;
+  impact_severity: string | null;
+  task_ids: string[];
+  context_count: number;
+  status_label: "changed" | "high_impact" | "warning_impact" | "unchanged";
+}
+
+export interface SubgraphEdge {
+  id: string;
+  source: string;
+  target: string;
+  edge_type: string;
+  line_style: "solid" | "dashed";
+}
+
+export interface SubgraphResponse {
+  commit_sha: string | null;
+  nodes: SubgraphNode[];
+  edges: SubgraphEdge[];
+  truncated: boolean;
+  total_entities: number;
+}
+
+export interface AnalyticsResponse {
+  retrieval_summary: {
+    total_requests: number;
+    cache_hit_rate: number;
+    total_estimated_tokens: number;
+    p50_latency_ms: number;
+    p95_latency_ms: number;
+  };
+  context_health: {
+    total_records: number;
+    by_freshness_status: Record<string, number>;
+    open_conflicts: number;
+    unacknowledged_impacts: number;
+  };
+}
+
+export interface ConflictItem {
+  id: string;
+  record_a_id: string;
+  record_b_id: string;
+  reason: string;
+  status: string;
+}
+
+export interface CheckpointHistoryItem {
+  id: string;
+  task_id: string;
+  task_title: string;
+  checkpoint_status: string;
+  supersedes_id: string | null;
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,

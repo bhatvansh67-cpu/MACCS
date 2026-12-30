@@ -11,7 +11,7 @@ Maps TRD §20 (Phases 1–7) and PRD §14 (Releases R0–R4) cleanly, with the *
 - [x] **Phase 3: Shared Context, Checkpoints & MCP** - Context CRUD/history, exact+FTS retrieval, checkpoints (`task_id`), REST `/api/v1`, MCP (HTTP+stdio), minimal UI
 - [x] **Phase 4: Sync, Invalidation & Impact** - Incremental diffing (incl. merges/force-push & same-repo PRs), NetworkX traversal, freshness engine, per-actor/task warnings & N-user/M-agent MVP Gate E2E
 - [x] **Phase 5: Context Optimization & Evals** - Add `pgvector` + configurable embeddings, ranking, dedup, compression, budgets, delta/cache, eval suite
-- [ ] **Phase 6: Visual Intelligence & Analytics** - Cytoscape.js bounded subgraph UI, conflict resolution, context health & token analytics
+- [x] **Phase 6: Visual Intelligence & Analytics** - Cytoscape.js bounded subgraph UI, conflict resolution, context health & token analytics
 - [ ] **Phase 7: Hardening & Production v1** - SCIP for TS, audit/retention/deletion, security & prompt-injection review, load tests, backups, runbooks
 
 ## Phase Summary
@@ -141,13 +141,13 @@ Plans:
 
 Plans:
 **Wave 1**
-- [ ] 06-01: Private/shared context scopes, structured decision rationale, conflict resolution workflow & checkpoint history
+- [x] 06-01: Private/shared context scopes, structured decision rationale, conflict resolution workflow & checkpoint history
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 06-02: Bounded Cytoscape subgraph & token/health analytics APIs, AgentSubscription (Alembic 0004), SSE stream & HMAC webhooks
+- [x] 06-02: Bounded Cytoscape subgraph & token/health analytics APIs, AgentSubscription (Alembic 0004), SSE stream & HMAC webhooks
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 06-03: Cytoscape.js accessible SubgraphExplorer, Conflict Resolution & Token Analytics UI, Checkpoint History & SSE live refresh
+- [x] 06-03: Cytoscape.js accessible SubgraphExplorer, Conflict Resolution & Token Analytics UI, Checkpoint History & SSE live refresh
 
 ### Phase 7: Hardening & Production v1
 
@@ -167,7 +167,7 @@ Plans:
 | 3. Shared Context, Checkpoints & MCP | 1/1 | Complete | 2026-12-30 |
 | 4. Sync, Invalidation & Impact | 3/3 | Complete | 2026-12-30 |
 | 5. Context Optimization & Evals | 2/2 | Complete | 2026-12-30 |
-| 6. Visual Intelligence & Analytics | 0/3 | Planned | - |
+| 6. Visual Intelligence & Analytics | 3/3 | Complete | 2026-12-30 |
 | 7. Hardening & Production v1 | 0/TBD | Not started | - |
 
 ## Explicitly Deferred (Post-v1 / YAGNI)
@@ -178,3 +178,4 @@ Plans:
 - Temporal, Kafka, Qdrant, dedicated graph DB, microservices
 - Auto-merging or unapproved code edits
 - Langfuse (defer until LLM summarization/compression ships)
+
