@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import signal
+import time
 from collections.abc import Awaitable, Callable
 
 from sqlalchemy import select
@@ -11,6 +12,7 @@ from app.core.database import check_database, dispose_engine, get_session_factor
 from app.core.logging import configure_logging
 from app.domain.indexing.queue import claim_next_job, mark_job_failed, mark_job_succeeded
 from app.domain.indexing.service import index_repository_snapshot
+from app.domain.retention.service import sweep_all
 from app.integrations.github.client import GitHubAppClient, GitHubClientError, load_private_key
 from app.intelligence.snapshot import SnapshotSafetyError, load_tarball_snapshot
 from app.models.identity import Repository, RepositoryInstallation
@@ -146,8 +148,16 @@ async def run_worker(poll_interval_seconds: float | None = None) -> None:
         logger.warning("worker_database_not_ready_at_startup")
 
     factory = get_session_factory()
+    last_sweep = 0.0
     while not stop_event.is_set():
         try:
+            if time.monotonic() - last_sweep > 86400:  # daily retention sweep
+                last_sweep = time.monotonic()
+                try:
+                    async with factory() as sweep_session:
+                        await sweep_all(sweep_session)
+                except Exception:
+                    logger.exception("retention_sweep_failed")
             async with factory() as session:
                 processed = await process_one_job(session)
             if not processed:

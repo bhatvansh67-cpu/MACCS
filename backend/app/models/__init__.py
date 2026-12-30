@@ -28,6 +28,7 @@ from app.models.identity import (
     OrganizationMember,
     Repository,
     RepositoryInstallation,
+    RetentionPolicy,
     User,
     UserSession,
 )
@@ -58,6 +59,7 @@ __all__ = [
     "OrganizationMember",
     "Repository",
     "RepositoryInstallation",
+    "RetentionPolicy",
     "RetrievalEvent",
     "TaskEntityLink",
     "User",

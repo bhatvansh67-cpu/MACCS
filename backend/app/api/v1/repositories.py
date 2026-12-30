@@ -4,7 +4,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_actor, record_audit
@@ -13,6 +13,7 @@ from app.core.permissions import ActorContext, require_org_admin, require_repo_a
 from app.domain.context.service import visible_scope_clause
 from app.domain.impact.service import evaluate_context_freshness_batch, list_impact_warnings
 from app.domain.indexing.queue import enqueue_indexing_job
+from app.intelligence.scip import EntitySpan, scip_to_edges
 from app.models.context import (
     Checkpoint,
     CheckpointEntityLink,
@@ -486,6 +487,89 @@ async def get_repository_activity(
             for cp in checkpoints
         ],
     }
+
+
+@router.post("/{repository_id}/scip")
+async def ingest_scip(
+    repository_id: UUID,
+    document: dict[str, Any],
+    commit_sha: str | None = Query(default=None, max_length=64),
+    actor: ActorContext = Depends(get_current_actor),  # noqa: B008
+    db: AsyncSession = Depends(get_db),  # noqa: B008
+) -> dict[str, Any]:
+    """Additive SCIP reference edges (JSON from `scip print --json`); tree-sitter stays default."""
+    repo = (
+        await db.execute(
+            select(Repository).where(
+                Repository.id == repository_id, Repository.deleted_at.is_(None)
+            )
+        )
+    ).scalar_one_or_none()
+    if repo is None or repo.organization_id not in actor.org_roles:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Repository not found")
+    if actor.kind == "user":
+        require_org_admin(actor, repo.organization_id)
+    else:
+        require_repo_access(actor, repo.organization_id, repo.id, required_scope="repo:index")
+    target = commit_sha or repo.last_indexed_commit
+    if not target:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Repository not indexed"
+        )
+    ents = list(
+        (
+            await db.execute(
+                select(CodeEntity).where(
+                    CodeEntity.repository_id == repo.id, CodeEntity.commit_sha == target
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    by_key = {e.stable_key: e for e in ents}
+    spans = [
+        EntitySpan(
+            e.stable_key,
+            e.file_path,
+            e.entity_type == EntityType.FILE,
+            e.start_line or 1,
+            e.end_line or 1,
+        )
+        for e in ents
+    ]
+    edges, unmapped = scip_to_edges(document, spans)
+    await db.execute(
+        delete(DependencyEdge).where(
+            DependencyEdge.repository_id == repo.id,
+            DependencyEdge.commit_sha == target,
+            DependencyEdge.evidence_source == "scip",
+        )
+    )
+    for src_key, dst_key in sorted(edges):
+        db.add(
+            DependencyEdge(
+                organization_id=repo.organization_id,
+                repository_id=repo.id,
+                commit_sha=target,
+                source_entity_id=by_key[src_key].id,
+                target_entity_id=by_key[dst_key].id,
+                edge_type=EdgeType.REFERENCES,
+                evidence_source="scip",
+                confidence=1.0,
+            )
+        )
+    await record_audit(
+        db,
+        organization_id=repo.organization_id,
+        actor=actor,
+        action="repository.scip_ingested",
+        resource_type="repository",
+        resource_id=str(repo.id),
+        metadata={"commit_sha": target, "edges": len(edges), "unmapped": unmapped},
+    )
+    await db.commit()
+    return {"commit_sha": target, "edges_added": len(edges), "unmapped_occurrences": unmapped}
 
 
 def _percentile(sorted_values: list[int], pct: float) -> int:

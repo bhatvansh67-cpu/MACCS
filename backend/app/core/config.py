@@ -42,6 +42,9 @@ class Settings(BaseSettings):
     index_max_files: int = 5000
     impact_max_depth: int = 3
     worker_poll_interval_seconds: float = 2.0
+    max_json_body_bytes: int = 2 * 1024 * 1024
+    scip_max_bytes: int = 20 * 1024 * 1024
+    rate_limit_per_minute: int = 600
 
     embedding_provider: Literal["none", "local_hash", "openai_compat"] = "local_hash"
     embedding_model: str = "text-embedding-3-small"

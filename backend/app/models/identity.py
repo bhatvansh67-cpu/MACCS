@@ -9,6 +9,7 @@ from sqlalchemy import (
     Enum,
     ForeignKey,
     Index,
+    Integer,
     String,
     Text,
     UniqueConstraint,
@@ -191,3 +192,16 @@ class AuditEvent(UUIDPrimaryKeyMixin, Base):
     metadata_json: Mapped[dict[str, Any]] = mapped_column(JSONType, nullable=False, default=dict)
     request_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class RetentionPolicy(UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "retention_policies"
+
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    )
+    context_retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    audit_retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
