@@ -1,0 +1,48 @@
+{
+  "contract": "1.0.0",
+  "flavor": "core",
+  "milestone": "v1 — / YAGNI)",
+  "phases": [
+    {
+      "number": "1",
+      "name": "Foundation & Contracts",
+      "status": "complete"
+    },
+    {
+      "number": "2",
+      "name": "GitHub & TS/JS Indexing",
+      "status": "complete"
+    },
+    {
+      "number": "3",
+      "name": "Shared Context, Checkpoints & MCP",
+      "status": "complete"
+    },
+    {
+      "number": "4",
+      "name": "Sync, Invalidation & Impact",
+      "status": "in_progress"
+    },
+    {
+      "number": "5",
+      "name": "Context Optimization & Evals",
+      "status": "pending"
+    },
+    {
+      "number": "6",
+      "name": "Visual Intelligence & Analytics",
+      "status": "pending"
+    },
+    {
+      "number": "7",
+      "name": "Hardening & Production v1",
+      "status": "pending"
+    }
+  ],
+  "next": {
+    "command": "/gsd-progress --next",
+    "label": "Advance to the next step (plan phase 4)",
+    "reason": "Phase 4 of 7 — needs a plan"
+  },
+  "updated_at": "2026-12-30T16:24:59.133Z"
+}

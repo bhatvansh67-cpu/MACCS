@@ -121,13 +121,7 @@ Plans:
 **Requirements**: [REQ-053, REQ-054, REQ-055, REQ-056, REQ-057, REQ-058, REQ-059, NFR-007]
 **Success Criteria** (what must be TRUE):
   1. Hybrid FTS + `pgvector` retrieval with ranking, dedup, compression, and budgets demonstrates measurable token reduction against a defined baseline without task-quality regression.
-
-**Plans**: 3 plans
-
-Plans:
-- [ ] 04-01: Incremental SHA-256 AST reuse, full TS/JS declaration signatures, same-repo PR webhook sync, networkx pin & Alembic 0002 ImpactAcknowledgement migration
-- [ ] 04-02: NetworkX 0-1 hop reverse-dependency impact engine, 5-state commit-relative FreshnessStatus, cross-commit stable_key resolution & per-actor acknowledgements
-- [ ] 04-03: /api/v1/impact/* REST & thin-HTTP FastMCP parity, OpenAPI export, Next.js freshness/impact UI & parameterized N-user x M-agent MVP Gate E2E suite
+**Plans**: TBD
 
 ### Phase 6: Visual Intelligence & Analytics
 
@@ -136,13 +130,7 @@ Plans:
 **Requirements**: [REQ-025, REQ-026, REQ-027, REQ-036, REQ-048, REQ-071, REQ-072, REQ-073, REQ-074, REQ-085]
 **Success Criteria** (what must be TRUE):
   1. Bounded subgraph UI renders up to a few thousand nodes interactively with accessible non-color status labels, Playwright E2E, and keyboard navigation passing.
-
-**Plans**: 3 plans
-
-Plans:
-- [ ] 04-01: Incremental SHA-256 AST reuse, full TS/JS declaration signatures, same-repo PR webhook sync, networkx pin & Alembic 0002 ImpactAcknowledgement migration
-- [ ] 04-02: NetworkX 0-1 hop reverse-dependency impact engine, 5-state commit-relative FreshnessStatus, cross-commit stable_key resolution & per-actor acknowledgements
-- [ ] 04-03: /api/v1/impact/* REST & thin-HTTP FastMCP parity, OpenAPI export, Next.js freshness/impact UI & parameterized N-user x M-agent MVP Gate E2E suite
+**Plans**: TBD
 
 ### Phase 7: Hardening & Production v1
 
@@ -151,13 +139,7 @@ Plans:
 **Requirements**: [REQ-006, REQ-007, REQ-018, NFR-010]
 **Success Criteria** (what must be TRUE):
   1. All PRD §16 and TRD §23 technical completion gates pass under load and security audit.
-
-**Plans**: 3 plans
-
-Plans:
-- [ ] 04-01: Incremental SHA-256 AST reuse, full TS/JS declaration signatures, same-repo PR webhook sync, networkx pin & Alembic 0002 ImpactAcknowledgement migration
-- [ ] 04-02: NetworkX 0-1 hop reverse-dependency impact engine, 5-state commit-relative FreshnessStatus, cross-commit stable_key resolution & per-actor acknowledgements
-- [ ] 04-03: /api/v1/impact/* REST & thin-HTTP FastMCP parity, OpenAPI export, Next.js freshness/impact UI & parameterized N-user x M-agent MVP Gate E2E suite
+**Plans**: TBD
 
 ## Progress
 
@@ -166,7 +148,7 @@ Plans:
 | 1. Foundation & Contracts | 1/1 | Complete | 2026-12-30 |
 | 2. GitHub & TS/JS Indexing | 1/1 | Complete | 2026-12-30 |
 | 3. Shared Context, Checkpoints & MCP | 1/1 | Complete | 2026-12-30 |
-| 4. Sync, Invalidation & Impact | 0/TBD | In progress | - |
+| 4. Sync, Invalidation & Impact | 0/3 | Planned | - |
 | 5. Context Optimization & Evals | 0/TBD | Not started | - |
 | 6. Visual Intelligence & Analytics | 0/TBD | Not started | - |
 | 7. Hardening & Production v1 | 0/TBD | Not started | - |
