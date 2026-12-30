@@ -1,0 +1,71 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-maccs}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-maccs_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-maccs}
+    ports:
+      - "5432:5432"
+    volumes:
+      - maccs_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-maccs} -d ${POSTGRES_DB:-maccs}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.backend
+    env_file:
+      - path: ../../.env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-maccs}:${POSTGRES_PASSWORD:-maccs_dev_password}@postgres:5432/${POSTGRES_DB:-maccs}
+      ENV: ${ENV:-development}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: >
+      sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
+    volumes:
+      - ../../backend/app:/app/app
+      - ../../backend/migrations:/app/migrations
+
+  worker:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.backend
+    env_file:
+      - path: ../../.env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-maccs}:${POSTGRES_PASSWORD:-maccs_dev_password}@postgres:5432/${POSTGRES_DB:-maccs}
+      ENV: ${ENV:-development}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["python", "-m", "app.workers.main"]
+    volumes:
+      - ../../backend/app:/app/app
+
+  frontend:
+    image: node:22-alpine
+    working_dir: /app
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+    volumes:
+      - ../../frontend:/app
+    command: ["sh", "-c", "npm install && npm run dev"]
+
+volumes:
+  maccs_pgdata:

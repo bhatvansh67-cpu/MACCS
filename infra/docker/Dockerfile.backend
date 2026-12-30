@@ -1,0 +1,24 @@
+# syntax=docker/dockerfile:1.7
+FROM python:3.13-slim AS base
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    UV_LINK_MODE=copy
+
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /uvx /bin/
+
+WORKDIR /app
+
+COPY backend/pyproject.toml backend/uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project
+
+COPY backend/ ./
+
+ENV PATH="/app/.venv/bin:$PATH"
+
+RUN useradd --create-home --shell /bin/bash maccs && chown -R maccs:maccs /app
+USER maccs
+
+EXPOSE 8000
+
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

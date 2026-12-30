@@ -1,0 +1,9 @@
+{
+  // JSONC comment supported by tsconfig parser
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["src/*"],
+    }
+  }
+}

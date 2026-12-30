@@ -1,0 +1,12 @@
+from fastapi import APIRouter
+
+from app.api.v1 import agents, auth, checkpoints, contexts, organizations, repositories, webhooks
+
+api_v1_router = APIRouter(prefix="/api/v1")
+api_v1_router.include_router(auth.router)
+api_v1_router.include_router(organizations.router)
+api_v1_router.include_router(repositories.router)
+api_v1_router.include_router(agents.router)
+api_v1_router.include_router(webhooks.router)
+api_v1_router.include_router(contexts.router)
+api_v1_router.include_router(checkpoints.router)

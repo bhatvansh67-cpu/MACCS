@@ -1,0 +1,61 @@
+"""Import all ORM models so SQLAlchemy metadata & Alembic see every table."""
+
+from app.models.base import Base
+from app.models.context import (
+    Checkpoint,
+    CheckpointEntityLink,
+    ContextConflict,
+    ContextEntityLink,
+    ContextRecord,
+)
+from app.models.graph import (
+    Branch,
+    ChangeSet,
+    CodeEntity,
+    Commit,
+    DependencyEdge,
+    ImpactResult,
+    TaskEntityLink,
+)
+from app.models.identity import (
+    Agent,
+    AgentSession,
+    ApiCredential,
+    AuditEvent,
+    Organization,
+    OrganizationMember,
+    Repository,
+    RepositoryInstallation,
+    User,
+    UserSession,
+)
+from app.models.ops import IndexingJob, RetrievalEvent, WebhookDelivery
+
+__all__ = [
+    "Agent",
+    "AgentSession",
+    "ApiCredential",
+    "AuditEvent",
+    "Base",
+    "Branch",
+    "ChangeSet",
+    "Checkpoint",
+    "CheckpointEntityLink",
+    "CodeEntity",
+    "Commit",
+    "ContextConflict",
+    "ContextEntityLink",
+    "ContextRecord",
+    "DependencyEdge",
+    "ImpactResult",
+    "IndexingJob",
+    "Organization",
+    "OrganizationMember",
+    "Repository",
+    "RepositoryInstallation",
+    "RetrievalEvent",
+    "TaskEntityLink",
+    "User",
+    "UserSession",
+    "WebhookDelivery",
+]

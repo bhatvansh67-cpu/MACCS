@@ -1,0 +1,222 @@
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import get_current_actor, record_audit
+from app.core.database import get_db
+from app.core.permissions import ActorContext, require_repo_access
+from app.domain.context.service import (
+    SecretDetectedError,
+    create_context_record,
+    retrieve_context_package,
+    verify_or_dispute_context,
+)
+from app.models.context import ContextEntityLink, ContextRecord
+from app.models.enums import ContextType, VerificationStatus
+from app.models.identity import Repository
+from app.schemas.common import Page
+from app.schemas.context import (
+    ContextCreate,
+    ContextResponse,
+    ContextRetrieveRequest,
+    ContextRetrieveResponse,
+    ContextVerifyRequest,
+)
+
+router = APIRouter(prefix="/contexts", tags=["contexts"])
+
+
+async def _load_repo_for_actor(
+    db: AsyncSession, actor: ActorContext, repository_id: UUID
+) -> Repository:
+    repo = (
+        await db.execute(
+            select(Repository).where(
+                Repository.id == repository_id, Repository.deleted_at.is_(None)
+            )
+        )
+    ).scalar_one_or_none()
+    if repo is None or repo.organization_id not in actor.org_roles:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Repository not found")
+    return repo
+
+
+@router.post("", response_model=ContextResponse, status_code=status.HTTP_201_CREATED)
+async def publish_context(
+    payload: ContextCreate,
+    actor: ActorContext = Depends(get_current_actor),  # noqa: B008
+    db: AsyncSession = Depends(get_db),  # noqa: B008
+) -> ContextResponse:
+    repo = await _load_repo_for_actor(db, actor, payload.repository_id)
+    try:
+        record, linked_ids = await create_context_record(
+            db,
+            actor=actor,
+            repository=repo,
+            branch_name=payload.branch,
+            context_type=payload.context_type,
+            title=payload.title,
+            content=payload.content,
+            structured_payload=payload.structured_payload,
+            source_type=payload.source_type,
+            source_reference=payload.source_reference,
+            requested_status=payload.verification_status,
+            confidence=payload.confidence,
+            valid_from_commit=payload.valid_from_commit,
+            supersedes_id=payload.supersedes_id,
+            related_files=payload.related_files,
+            related_symbols=payload.related_symbols,
+        )
+    except SecretDetectedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    await record_audit(
+        db,
+        organization_id=repo.organization_id,
+        actor=actor,
+        action="context.created",
+        resource_type="context_record",
+        resource_id=str(record.id),
+        metadata={"repository_id": str(repo.id), "status": record.verification_status.value},
+    )
+    await db.commit()
+    resp = ContextResponse.model_validate(record)
+    return resp.model_copy(update={"linked_entity_ids": linked_ids})
+
+
+@router.get("", response_model=Page[ContextResponse])
+async def list_contexts(
+    repository_id: UUID,
+    context_type: ContextType | None = None,
+    verification_status: VerificationStatus | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    actor: ActorContext = Depends(get_current_actor),  # noqa: B008
+    db: AsyncSession = Depends(get_db),  # noqa: B008
+) -> Page[ContextResponse]:
+    repo = await _load_repo_for_actor(db, actor, repository_id)
+    require_repo_access(actor, repo.organization_id, repo.id, required_scope="context:read")
+
+    base = select(ContextRecord).where(
+        ContextRecord.organization_id == repo.organization_id,
+        ContextRecord.repository_id == repo.id,
+        ContextRecord.deleted_at.is_(None),
+    )
+    if context_type is not None:
+        base = base.where(ContextRecord.context_type == context_type)
+    if verification_status is not None:
+        base = base.where(ContextRecord.verification_status == verification_status)
+
+    total = (await db.execute(select(func.count()).select_from(base.subquery()))).scalar_one()
+    rows = (
+        (
+            await db.execute(
+                base.order_by(ContextRecord.created_at.desc()).limit(limit).offset(offset)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return Page(
+        items=[ContextResponse.model_validate(r) for r in rows],
+        total=int(total),
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.post("/retrieve", response_model=ContextRetrieveResponse)
+async def retrieve_context(
+    payload: ContextRetrieveRequest,
+    actor: ActorContext = Depends(get_current_actor),  # noqa: B008
+    db: AsyncSession = Depends(get_db),  # noqa: B008
+) -> ContextRetrieveResponse:
+    repo = await _load_repo_for_actor(db, actor, payload.repository_id)
+    result = await retrieve_context_package(
+        db,
+        actor=actor,
+        repository=repo,
+        branch_name=payload.branch,
+        commit_sha=payload.commit_sha,
+        task=payload.task,
+        files=payload.files,
+        symbols=payload.symbols,
+        max_items=payload.max_items,
+    )
+    return ContextRetrieveResponse(**result)
+
+
+@router.get("/{context_id}", response_model=ContextResponse)
+async def get_context(
+    context_id: UUID,
+    actor: ActorContext = Depends(get_current_actor),  # noqa: B008
+    db: AsyncSession = Depends(get_db),  # noqa: B008
+) -> ContextResponse:
+    record = (
+        await db.execute(
+            select(ContextRecord).where(
+                ContextRecord.id == context_id, ContextRecord.deleted_at.is_(None)
+            )
+        )
+    ).scalar_one_or_none()
+    if record is None or record.organization_id not in actor.org_roles:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Context not found")
+    require_repo_access(
+        actor, record.organization_id, record.repository_id, required_scope="context:read"
+    )
+    linked = list(
+        (
+            await db.execute(
+                select(ContextEntityLink.entity_id).where(
+                    ContextEntityLink.context_record_id == record.id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    resp = ContextResponse.model_validate(record)
+    return resp.model_copy(update={"linked_entity_ids": linked})
+
+
+@router.post("/{context_id}/verify", response_model=ContextResponse)
+async def verify_context(
+    context_id: UUID,
+    payload: ContextVerifyRequest,
+    actor: ActorContext = Depends(get_current_actor),  # noqa: B008
+    db: AsyncSession = Depends(get_db),  # noqa: B008
+) -> ContextResponse:
+    record = (
+        await db.execute(
+            select(ContextRecord).where(
+                ContextRecord.id == context_id, ContextRecord.deleted_at.is_(None)
+            )
+        )
+    ).scalar_one_or_none()
+    if record is None or record.organization_id not in actor.org_roles:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Context not found")
+    try:
+        updated = await verify_or_dispute_context(
+            db, actor=actor, record=record, new_status=payload.verification_status
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+
+    await record_audit(
+        db,
+        organization_id=updated.organization_id,
+        actor=actor,
+        action="context.status_updated",
+        resource_type="context_record",
+        resource_id=str(updated.id),
+        metadata={"verification_status": updated.verification_status.value},
+    )
+    await db.commit()
+    await db.refresh(updated)
+    return ContextResponse.model_validate(updated)

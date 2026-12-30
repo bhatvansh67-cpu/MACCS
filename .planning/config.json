@@ -1,0 +1,28 @@
+{
+  "project_name": "MACCS",
+  "engine_name": "SCI",
+  "version": "0.1.0",
+  "mode": "interactive",
+  "deployment_target": "self_hosted_first",
+  "mvp_languages": ["typescript", "javascript"],
+  "git_providers_mvp": ["github"],
+  "retrieval_mvp": ["exact_file_symbol", "postgres_fts"],
+  "embeddings_phase": 5,
+  "mcp_transports": ["streamable_http", "stdio"],
+  "auth_strategy": {
+    "users": "github_oauth",
+    "agents": "scoped_api_keys",
+    "tenant_isolation": "centralized_app_layer_authz"
+  },
+  "stack_policy": "latest_compatible_ga_pinned",
+  "planning": {
+    "commit_planning_docs": true,
+    "require_phase_verification": true,
+    "strict_tdd_for_core_logic": true
+  },
+  "gates": {
+    "mvp_gate_after_phase": 4,
+    "require_tenant_isolation_tests": true,
+    "require_webhook_idempotency_100_pct": true
+  }
+}

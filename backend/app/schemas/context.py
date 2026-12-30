@@ -1,0 +1,72 @@
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.models.enums import ContextType, SourceType, VerificationStatus
+
+
+class ContextCreate(BaseModel):
+    repository_id: UUID
+    branch: str | None = Field(default=None, max_length=255)
+    context_type: ContextType
+    title: str = Field(min_length=1, max_length=300)
+    content: str = Field(min_length=1)
+    structured_payload: dict[str, Any] = Field(default_factory=dict)
+    source_type: SourceType
+    source_reference: str = Field(min_length=1, max_length=512)
+    verification_status: VerificationStatus | None = None
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    valid_from_commit: str | None = Field(default=None, max_length=64)
+    supersedes_id: UUID | None = None
+    related_files: list[str] = Field(default_factory=list)
+    related_symbols: list[str] = Field(default_factory=list)
+
+
+class ContextVerifyRequest(BaseModel):
+    verification_status: VerificationStatus
+
+
+class ContextResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    organization_id: UUID
+    repository_id: UUID
+    branch_id: UUID | None
+    context_type: ContextType
+    title: str
+    content: str
+    structured_payload: dict[str, Any]
+    source_type: SourceType
+    source_reference: str
+    verification_status: VerificationStatus
+    confidence: float | None
+    valid_from_commit: str | None
+    invalidated_by_commit: str | None
+    supersedes_id: UUID | None
+    scope: str
+    created_by_user_id: UUID | None
+    created_by_agent_id: UUID | None
+    created_at: datetime
+    updated_at: datetime
+    linked_entity_ids: list[UUID] = Field(default_factory=list)
+
+
+class ContextRetrieveRequest(BaseModel):
+    repository_id: UUID
+    branch: str | None = Field(default=None, max_length=255)
+    commit_sha: str | None = Field(default=None, max_length=64)
+    task: str = Field(default="", max_length=2000)
+    files: list[str] = Field(default_factory=list)
+    symbols: list[str] = Field(default_factory=list)
+    max_items: int = Field(default=20, ge=1, le=100)
+
+
+class ContextRetrieveResponse(BaseModel):
+    repository_snapshot: dict[str, Any]
+    items: list[dict[str, Any]]
+    matched_symbols: list[dict[str, Any]]
+    warnings: list[str]
+    token_metadata: dict[str, Any]

@@ -1,0 +1,1 @@
+export const BAD = "AKIA1234567890ABCDEF";
