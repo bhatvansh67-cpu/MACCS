@@ -12,6 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import request_id_var
 from app.core.permissions import ActorContext, require_org_member, require_repo_access
+from app.domain.impact.service import (
+    UNTRUSTED_DATA_NOTICE,
+    evaluate_context_freshness_batch,
+    list_impact_warnings,
+)
 from app.intelligence.snapshot import scan_for_secrets
 from app.intelligence.token_estimator import ESTIMATION_METHOD, estimate_tokens
 from app.models.context import ContextEntityLink, ContextRecord
@@ -243,7 +248,7 @@ async def retrieve_context_package(
     all_candidates = list((await db.execute(base)).scalars().all())
     candidate_count = len(all_candidates)
 
-    # 1. Exact file/symbol linked record IDs.
+    # 1. Exact file/symbol linked record IDs across commits via stable_key.
     matched_entities = await _find_matching_entities(
         db,
         repository_id=repository.id,
@@ -251,15 +256,18 @@ async def retrieve_context_package(
         files=files,
         symbols=symbols,
     )
+    target_stable_keys = [e.stable_key for e in matched_entities]
     exact_record_ids: set[UUID] = set()
-    if matched_entities:
-        ent_ids = [e.id for e in matched_entities]
+    if target_stable_keys:
         links = (
             (
                 await db.execute(
-                    select(ContextEntityLink.context_record_id).where(
+                    select(ContextEntityLink.context_record_id)
+                    .join(CodeEntity, CodeEntity.id == ContextEntityLink.entity_id)
+                    .where(
                         ContextEntityLink.organization_id == repository.organization_id,
-                        ContextEntityLink.entity_id.in_(ent_ids),
+                        CodeEntity.repository_id == repository.id,
+                        CodeEntity.stable_key.in_(target_stable_keys),
                     )
                 )
             )
@@ -313,10 +321,48 @@ async def retrieve_context_package(
     scored.sort(key=lambda pair: (pair[0], pair[1].created_at), reverse=True)
     selected = [rec for _, rec in scored[:max_items]]
 
+    freshness_map = await evaluate_context_freshness_batch(
+        db,
+        repository=repository,
+        records=selected,
+        branch_name=branch_name,
+        target_commit=target_commit,
+        actor=actor,
+    )
+    relevant_keys: set[str] = set(target_stable_keys)
+    for e in matched_entities:
+        relevant_keys.add(f"file:{e.file_path}")
+    if selected:
+        for ent_key, ent_path in (
+            await db.execute(
+                select(CodeEntity.stable_key, CodeEntity.file_path)
+                .join(ContextEntityLink, ContextEntityLink.entity_id == CodeEntity.id)
+                .where(
+                    ContextEntityLink.organization_id == repository.organization_id,
+                    ContextEntityLink.context_record_id.in_([r.id for r in selected]),
+                )
+            )
+        ).all():
+            relevant_keys.add(ent_key)
+            relevant_keys.add(f"file:{ent_path}")
+    impact_warnings = (
+        await list_impact_warnings(
+            db,
+            actor=actor,
+            repository=repository,
+            branch_name=branch_name,
+            commit_sha=target_commit,
+            unacknowledged_only=True,
+            related_stable_keys=relevant_keys,
+        )
+        if relevant_keys
+        else []
+    )
+
     items: list[dict[str, Any]] = []
     total_tokens = 0
     for rec in selected:
-        freshness = compute_baseline_freshness(rec, target_commit)
+        freshness = freshness_map.get(rec.id, FreshnessStatus.UNKNOWN)
         item_text = f"{rec.title}\n{rec.content}"
         total_tokens += estimate_tokens(item_text)
         items.append(
@@ -356,6 +402,12 @@ async def retrieve_context_package(
     warnings: list[str] = []
     if any(i["freshness_status"] == FreshnessStatus.INVALIDATED.value for i in items):
         warnings.append("One or more returned items are marked invalidated.")
+    if any(i["freshness_status"] == FreshnessStatus.NEEDS_REVALIDATION.value for i in items):
+        warnings.append("One or more returned items need revalidation after recent code changes.")
+    if impact_warnings:
+        warnings.append(
+            f"{len(impact_warnings)} unacknowledged impact warning(s) affect linked code entities."
+        )
     if any(i["verification_status"] == VerificationStatus.CONFLICTED.value for i in items):
         warnings.append("One or more returned items are conflicted; human review required.")
 
@@ -391,6 +443,9 @@ async def retrieve_context_package(
         "items": items,
         "matched_symbols": symbols_out,
         "warnings": warnings,
+        "impact_warnings": impact_warnings,
+        "untrusted_data": True,
+        "trust_notice": UNTRUSTED_DATA_NOTICE,
         "token_metadata": {
             "estimated_tokens": total_tokens,
             "estimation_method": ESTIMATION_METHOD,

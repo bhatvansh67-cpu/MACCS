@@ -14,6 +14,7 @@ from app.models.graph import (
     CodeEntity,
     Commit,
     DependencyEdge,
+    ImpactAcknowledgement,
     ImpactResult,
     TaskEntityLink,
 )
@@ -47,6 +48,7 @@ __all__ = [
     "ContextEntityLink",
     "ContextRecord",
     "DependencyEdge",
+    "ImpactAcknowledgement",
     "ImpactResult",
     "IndexingJob",
     "Organization",

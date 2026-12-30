@@ -1,5 +1,6 @@
 """Tree-sitter parser and static import resolver for TypeScript / JavaScript."""
 
+import hashlib
 import posixpath
 from collections import Counter
 from dataclasses import dataclass, field
@@ -79,6 +80,14 @@ def _build_languages() -> dict[str, Language]:
 _LANGUAGES = _build_languages()
 
 
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
+
+
+def _collapse_ws(text: str, *, max_len: int = 500) -> str:
+    return " ".join(text.split())[:max_len]
+
+
 def _node_text(node: Node, source: bytes) -> str:
     return source[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
 
@@ -92,6 +101,34 @@ def _strip_quotes(raw: str) -> str:
 def _first_line(node: Node, source: bytes, *, max_len: int = 200) -> str:
     text = _node_text(node, source).split("\n", 1)[0].strip()
     return text[:max_len]
+
+
+def _declaration_signature(node: Node, source: bytes) -> str:
+    """Return full declaration header (without function/class body) collapsed to one line."""
+    kind = node.type
+    if kind in ("interface_declaration", "type_alias_declaration"):
+        return _collapse_ws(_node_text(node, source))
+    if kind == "variable_declarator":
+        val = node.child_by_field_name("value")
+        if val is not None and val.type in ("arrow_function", "function_expression", "function"):
+            body = val.child_by_field_name("body")
+            if body is not None:
+                return _collapse_ws(
+                    source[node.start_byte : body.start_byte].decode("utf-8", errors="replace")
+                )
+        return _collapse_ws(_first_line(node, source, max_len=500))
+    if kind in (
+        "class_declaration",
+        "abstract_class_declaration",
+        "function_declaration",
+        "method_definition",
+    ):
+        body = node.child_by_field_name("body")
+        if body is not None:
+            return _collapse_ws(
+                source[node.start_byte : body.start_byte].decode("utf-8", errors="replace")
+            )
+    return _first_line(node, source)
 
 
 def _extract_from_declaration(
@@ -125,7 +162,10 @@ def _extract_from_declaration(
                 start_line=target.start_point.row + 1,
                 end_line=target.end_point.row + 1,
                 signature=sig,
-                metadata_json={"exported": exported},
+                metadata_json={
+                    "exported": exported,
+                    "content_sha256": _sha256_bytes(source[target.start_byte : target.end_byte]),
+                },
             )
         )
         edges.append(ParsedEdge(source_key=file_key, target_key=key, edge_type=EdgeType.DEFINES))
@@ -136,7 +176,9 @@ def _extract_from_declaration(
         if name_node is None:
             return
         class_name = _node_text(name_node, source)
-        class_key = _add(EntityType.CLASS, "class", class_name, node, _first_line(node, source))
+        class_key = _add(
+            EntityType.CLASS, "class", class_name, node, _declaration_signature(node, source)
+        )
         body = node.child_by_field_name("body")
         if body is not None:
             for child in body.children:
@@ -155,8 +197,13 @@ def _extract_from_declaration(
                             symbol_name=f"{class_name}.{m_name}",
                             start_line=child.start_point.row + 1,
                             end_line=child.end_point.row + 1,
-                            signature=_first_line(child, source),
-                            metadata_json={"class": class_name},
+                            signature=_declaration_signature(child, source),
+                            metadata_json={
+                                "class": class_name,
+                                "content_sha256": _sha256_bytes(
+                                    source[child.start_byte : child.end_byte]
+                                ),
+                            },
                         )
                     )
                     edges.append(
@@ -172,7 +219,7 @@ def _extract_from_declaration(
                 "interface",
                 _node_text(name_node, source),
                 node,
-                _first_line(node, source),
+                _declaration_signature(node, source),
             )
     elif kind == "type_alias_declaration":
         name_node = node.child_by_field_name("name")
@@ -182,7 +229,7 @@ def _extract_from_declaration(
                 "type",
                 _node_text(name_node, source),
                 node,
-                _first_line(node, source),
+                _declaration_signature(node, source),
             )
     elif kind == "function_declaration":
         name_node = node.child_by_field_name("name")
@@ -192,7 +239,7 @@ def _extract_from_declaration(
                 "function",
                 _node_text(name_node, source),
                 node,
-                _first_line(node, source),
+                _declaration_signature(node, source),
             )
     elif exported and kind in ("lexical_declaration", "variable_declaration"):
         for child in node.children:
@@ -212,7 +259,7 @@ def _extract_from_declaration(
                     "function" if is_fn else "export",
                     name,
                     child,
-                    _first_line(child, source),
+                    _declaration_signature(child, source),
                 )
 
 
@@ -278,8 +325,93 @@ def resolve_import(
         if found is not None:
             return found, False
 
-    # Bare specifier that did not match tsconfig paths is an external package.
     return None, True
+
+
+def parse_ts_js_file(
+    rel_path: str,
+    content: bytes,
+    *,
+    language_name: str,
+    grammar_key: str,
+) -> tuple[list[ParsedEntity], list[ParsedEdge], list[dict[str, str]]]:
+    """Parse a single TS/JS file and return (entities, define_edges, raw_imports)."""
+    parser = Parser(_LANGUAGES[grammar_key])
+    tree = parser.parse(content)
+    root = tree.root_node
+
+    entities: list[ParsedEntity] = []
+    edges: list[ParsedEdge] = []
+    file_raw_imports: list[_RawImport] = []
+
+    for child in root.children:
+        if child.type == "import_statement":
+            src_node = child.child_by_field_name("source")
+            if src_node is not None:
+                file_raw_imports.append(
+                    _RawImport(
+                        source_file=rel_path,
+                        specifier=_strip_quotes(_node_text(src_node, content)),
+                        edge_type=EdgeType.IMPORTS,
+                    )
+                )
+        elif child.type == "export_statement":
+            src_node = child.child_by_field_name("source")
+            if src_node is not None:
+                file_raw_imports.append(
+                    _RawImport(
+                        source_file=rel_path,
+                        specifier=_strip_quotes(_node_text(src_node, content)),
+                        edge_type=EdgeType.REEXPORTS,
+                    )
+                )
+            decl = child.child_by_field_name("declaration")
+            if decl is not None:
+                _extract_from_declaration(
+                    decl,
+                    content,
+                    file_path=rel_path,
+                    language=language_name,
+                    exported=True,
+                    entities=entities,
+                    edges=edges,
+                )
+        else:
+            _extract_from_declaration(
+                child,
+                content,
+                file_path=rel_path,
+                language=language_name,
+                exported=False,
+                entities=entities,
+                edges=edges,
+            )
+
+    _walk_requires(root, content, rel_path, file_raw_imports)
+
+    raw_imports_meta = [
+        {"specifier": imp.specifier, "edge_type": imp.edge_type.value} for imp in file_raw_imports
+    ]
+    line_count = content.count(b"\n") + (1 if content else 0)
+    entities.insert(
+        0,
+        ParsedEntity(
+            stable_key=f"file:{rel_path}",
+            entity_type=EntityType.FILE,
+            language=language_name,
+            file_path=rel_path,
+            symbol_name=PurePosixPath(rel_path).name,
+            start_line=1,
+            end_line=max(1, line_count),
+            signature=None,
+            metadata_json={
+                "has_syntax_errors": root.has_error,
+                "content_sha256": _sha256_bytes(content),
+                "raw_imports": raw_imports_meta,
+            },
+        ),
+    )
+    return entities, edges, raw_imports_meta
 
 
 def parse_ts_js_snapshot(bundle: SnapshotBundle) -> ParseResult:
@@ -307,71 +439,20 @@ def parse_ts_js_snapshot(bundle: SnapshotBundle) -> ParseResult:
         languages_detected[language_name] += 1
         files_parsed += 1
 
-        parser = Parser(_LANGUAGES[grammar_key])
-        tree = parser.parse(snap.content)
-        root = tree.root_node
-
-        line_count = snap.content.count(b"\n") + (1 if snap.content else 0)
-        result.entities.append(
-            ParsedEntity(
-                stable_key=f"file:{rel_path}",
-                entity_type=EntityType.FILE,
-                language=language_name,
-                file_path=rel_path,
-                symbol_name=PurePosixPath(rel_path).name,
-                start_line=1,
-                end_line=max(1, line_count),
-                signature=None,
-                metadata_json={"has_syntax_errors": root.has_error},
-            )
+        file_entities, file_edges, file_imports = parse_ts_js_file(
+            rel_path, snap.content, language_name=language_name, grammar_key=grammar_key
         )
-
-        for child in root.children:
-            if child.type == "import_statement":
-                src_node = child.child_by_field_name("source")
-                if src_node is not None:
-                    raw_imports.append(
-                        _RawImport(
-                            source_file=rel_path,
-                            specifier=_strip_quotes(_node_text(src_node, snap.content)),
-                            edge_type=EdgeType.IMPORTS,
-                        )
-                    )
-            elif child.type == "export_statement":
-                src_node = child.child_by_field_name("source")
-                if src_node is not None:
-                    raw_imports.append(
-                        _RawImport(
-                            source_file=rel_path,
-                            specifier=_strip_quotes(_node_text(src_node, snap.content)),
-                            edge_type=EdgeType.REEXPORTS,
-                        )
-                    )
-                decl = child.child_by_field_name("declaration")
-                if decl is not None:
-                    _extract_from_declaration(
-                        decl,
-                        snap.content,
-                        file_path=rel_path,
-                        language=language_name,
-                        exported=True,
-                        entities=result.entities,
-                        edges=result.edges,
-                    )
-            else:
-                _extract_from_declaration(
-                    child,
-                    snap.content,
-                    file_path=rel_path,
-                    language=language_name,
-                    exported=False,
-                    entities=result.entities,
-                    edges=result.edges,
+        result.entities.extend(file_entities)
+        result.edges.extend(file_edges)
+        for imp_meta in file_imports:
+            raw_imports.append(
+                _RawImport(
+                    source_file=rel_path,
+                    specifier=imp_meta["specifier"],
+                    edge_type=EdgeType(imp_meta["edge_type"]),
                 )
+            )
 
-        _walk_requires(root, snap.content, rel_path, raw_imports)
-
-    # Deduplicate entities by stable_key while keeping deterministic ordering.
     unique_entities: dict[str, ParsedEntity] = {}
     for ent in result.entities:
         unique_entities.setdefault(ent.stable_key, ent)

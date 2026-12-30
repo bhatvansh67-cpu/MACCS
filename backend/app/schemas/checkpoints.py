@@ -4,6 +4,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.domain.impact.service import UNTRUSTED_DATA_NOTICE
+from app.models.enums import FreshnessStatus
+
 
 class CheckpointCreate(BaseModel):
     repository_id: UUID
@@ -64,4 +67,8 @@ class CheckpointRecoverResponse(BaseModel):
     current_commit_sha: str | None
     commit_drift: bool
     needs_revalidation: bool
+    freshness_status: FreshnessStatus = FreshnessStatus.UNKNOWN
     warnings: list[str]
+    impact_warnings: list[dict[str, Any]] = Field(default_factory=list)
+    untrusted_data: bool = True
+    trust_notice: str = UNTRUSTED_DATA_NOTICE

@@ -61,6 +61,17 @@ async def default_indexing_handler(db: AsyncSession, job: IndexingJob) -> None:
         max_file_bytes=settings.index_max_file_bytes,
         max_files=settings.index_max_files,
     )
+    payload = job.payload_json or {}
+    raw_parents = payload.get("parent_shas")
+    parent_shas: list[str] = (
+        [str(p) for p in raw_parents if p] if isinstance(raw_parents, list) else []
+    )
+    before_sha = str(payload["before_sha"]) if payload.get("before_sha") else None
+    base_sha = str(payload["base_sha"]) if payload.get("base_sha") else None
+    if before_sha and before_sha not in parent_shas:
+        parent_shas.append(before_sha)
+    baseline_sha = base_sha or before_sha
+    commit_message = str(payload["commit_message"]) if payload.get("commit_message") else None
     await index_repository_snapshot(
         db,
         organization_id=job.organization_id,
@@ -68,6 +79,9 @@ async def default_indexing_handler(db: AsyncSession, job: IndexingJob) -> None:
         branch_name=job.branch_name,
         commit_sha=job.commit_sha,
         bundle=bundle,
+        parent_shas=parent_shas or None,
+        baseline_sha=baseline_sha,
+        commit_message=commit_message,
     )
 
 

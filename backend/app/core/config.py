@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     index_max_archive_bytes: int = 50 * 1024 * 1024  # 50 MB
     index_max_file_bytes: int = 1 * 1024 * 1024  # 1 MB
     index_max_files: int = 5000
+    impact_max_depth: int = 3
     worker_poll_interval_seconds: float = 2.0
 
     frontend_url: str = "http://localhost:3000"

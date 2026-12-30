@@ -38,10 +38,41 @@ export interface ContextItem {
   content: string;
   context_type: string;
   verification_status: string;
+  freshness_status: string;
   source_type: string;
   source_reference: string;
   valid_from_commit: string | null;
+  invalidated_by_commit?: string | null;
   created_at: string;
+}
+
+export interface ImpactWarning {
+  id: string;
+  repository_id: string;
+  change_set_id: string;
+  commit_sha: string;
+  affected_entity_id: string;
+  affected_stable_key: string;
+  file_path: string;
+  symbol_name: string | null;
+  entity_type: string;
+  severity: string;
+  evidence_path: string[];
+  impacted_task_ids: string[];
+  impacted_agent_ids: string[];
+  impacted_context_ids: string[];
+  acknowledged: boolean;
+  acknowledged_at: string | null;
+}
+
+export interface ImpactListResponse {
+  repository_id: string;
+  branch: string;
+  commit_sha: string | null;
+  items: ImpactWarning[];
+  total: number;
+  untrusted_data: boolean;
+  trust_notice: string;
 }
 
 export interface ActivityResponse {

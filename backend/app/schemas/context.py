@@ -4,7 +4,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.enums import ContextType, SourceType, VerificationStatus
+from app.domain.impact.service import UNTRUSTED_DATA_NOTICE
+from app.models.enums import ContextType, FreshnessStatus, SourceType, VerificationStatus
 
 
 class ContextCreate(BaseModel):
@@ -51,6 +52,7 @@ class ContextResponse(BaseModel):
     created_by_agent_id: UUID | None
     created_at: datetime
     updated_at: datetime
+    freshness_status: FreshnessStatus = FreshnessStatus.UNKNOWN
     linked_entity_ids: list[UUID] = Field(default_factory=list)
 
 
@@ -69,4 +71,7 @@ class ContextRetrieveResponse(BaseModel):
     items: list[dict[str, Any]]
     matched_symbols: list[dict[str, Any]]
     warnings: list[str]
+    impact_warnings: list[dict[str, Any]] = Field(default_factory=list)
+    untrusted_data: bool = True
+    trust_notice: str = UNTRUSTED_DATA_NOTICE
     token_metadata: dict[str, Any]

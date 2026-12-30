@@ -13,8 +13,9 @@ from app.domain.context.service import (
     retrieve_context_package,
     verify_or_dispute_context,
 )
+from app.domain.impact.service import evaluate_context_freshness_batch
 from app.models.context import ContextEntityLink, ContextRecord
-from app.models.enums import ContextType, VerificationStatus
+from app.models.enums import ContextType, FreshnessStatus, VerificationStatus
 from app.models.identity import Repository
 from app.schemas.common import Page
 from app.schemas.context import (
@@ -86,13 +87,23 @@ async def publish_context(
         metadata={"repository_id": str(repo.id), "status": record.verification_status.value},
     )
     await db.commit()
+    freshness = await evaluate_context_freshness_batch(
+        db, repository=repo, records=[record], branch_name=payload.branch, actor=actor
+    )
     resp = ContextResponse.model_validate(record)
-    return resp.model_copy(update={"linked_entity_ids": linked_ids})
+    return resp.model_copy(
+        update={
+            "linked_entity_ids": linked_ids,
+            "freshness_status": freshness.get(record.id, FreshnessStatus.UNKNOWN),
+        }
+    )
 
 
 @router.get("", response_model=Page[ContextResponse])
 async def list_contexts(
     repository_id: UUID,
+    branch: str | None = Query(default=None, max_length=255),
+    commit_sha: str | None = Query(default=None, max_length=64),
     context_type: ContextType | None = None,
     verification_status: VerificationStatus | None = None,
     limit: int = Query(default=50, ge=1, le=200),
@@ -114,7 +125,7 @@ async def list_contexts(
         base = base.where(ContextRecord.verification_status == verification_status)
 
     total = (await db.execute(select(func.count()).select_from(base.subquery()))).scalar_one()
-    rows = (
+    rows = list(
         (
             await db.execute(
                 base.order_by(ContextRecord.created_at.desc()).limit(limit).offset(offset)
@@ -123,8 +134,21 @@ async def list_contexts(
         .scalars()
         .all()
     )
+    freshness_map = await evaluate_context_freshness_batch(
+        db,
+        repository=repo,
+        records=rows,
+        branch_name=branch,
+        target_commit=commit_sha,
+        actor=actor,
+    )
     return Page(
-        items=[ContextResponse.model_validate(r) for r in rows],
+        items=[
+            ContextResponse.model_validate(r).model_copy(
+                update={"freshness_status": freshness_map.get(r.id, FreshnessStatus.UNKNOWN)}
+            )
+            for r in rows
+        ],
         total=int(total),
         limit=limit,
         offset=offset,
@@ -155,6 +179,8 @@ async def retrieve_context(
 @router.get("/{context_id}", response_model=ContextResponse)
 async def get_context(
     context_id: UUID,
+    branch: str | None = Query(default=None, max_length=255),
+    commit_sha: str | None = Query(default=None, max_length=64),
     actor: ActorContext = Depends(get_current_actor),  # noqa: B008
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> ContextResponse:
@@ -181,8 +207,22 @@ async def get_context(
         .scalars()
         .all()
     )
+    repo = await _load_repo_for_actor(db, actor, record.repository_id)
+    freshness = await evaluate_context_freshness_batch(
+        db,
+        repository=repo,
+        records=[record],
+        branch_name=branch,
+        target_commit=commit_sha,
+        actor=actor,
+    )
     resp = ContextResponse.model_validate(record)
-    return resp.model_copy(update={"linked_entity_ids": linked})
+    return resp.model_copy(
+        update={
+            "linked_entity_ids": linked,
+            "freshness_status": freshness.get(record.id, FreshnessStatus.UNKNOWN),
+        }
+    )
 
 
 @router.post("/{context_id}/verify", response_model=ContextResponse)
@@ -219,4 +259,10 @@ async def verify_context(
     )
     await db.commit()
     await db.refresh(updated)
-    return ContextResponse.model_validate(updated)
+    repo = await _load_repo_for_actor(db, actor, updated.repository_id)
+    freshness = await evaluate_context_freshness_batch(
+        db, repository=repo, records=[updated], actor=actor
+    )
+    return ContextResponse.model_validate(updated).model_copy(
+        update={"freshness_status": freshness.get(updated.id, FreshnessStatus.UNKNOWN)}
+    )

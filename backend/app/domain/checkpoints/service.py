@@ -3,12 +3,14 @@
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.permissions import ActorContext, require_repo_access
 from app.domain.context.service import assert_no_secrets, resolve_branch
+from app.domain.impact.service import UNTRUSTED_DATA_NOTICE, list_impact_warnings
 from app.models.context import Checkpoint, CheckpointEntityLink
+from app.models.enums import EntityType, FreshnessStatus
 from app.models.graph import CodeEntity, TaskEntityLink
 from app.models.identity import Repository
 
@@ -96,6 +98,15 @@ async def save_checkpoint(
     db.add(cp)
     await db.flush()
 
+    # Replace prior TaskEntityLink rows for this task so dropped files never trigger stale warnings.
+    await db.execute(
+        delete(TaskEntityLink).where(
+            TaskEntityLink.organization_id == repository.organization_id,
+            TaskEntityLink.repository_id == repository.id,
+            TaskEntityLink.task_id == task_id,
+        )
+    )
+
     # Link checkpoint & active task to matching indexed entities (supports Phase 4 impact mapping).
     clauses = []
     if modified_files:
@@ -182,8 +193,83 @@ async def recover_checkpoint_summary(
         branch.last_indexed_commit_sha if branch else repository.last_indexed_commit
     )
 
-    warnings: list[str] = []
     commit_drift = bool(cp.commit_sha and latest_commit and cp.commit_sha != latest_commit)
+
+    linked_entities = list(
+        (
+            await db.execute(
+                select(CodeEntity)
+                .join(CheckpointEntityLink, CheckpointEntityLink.entity_id == CodeEntity.id)
+                .where(
+                    CheckpointEntityLink.organization_id == repository.organization_id,
+                    CheckpointEntityLink.checkpoint_id == cp.id,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    cp_stable_keys: set[str] = {e.stable_key for e in linked_entities}
+    for fpath in cp.modified_files or []:
+        cp_stable_keys.add(f"file:{fpath}")
+
+    impact_warnings = (
+        await list_impact_warnings(
+            db,
+            actor=actor,
+            repository=repository,
+            branch_name=branch_name,
+            commit_sha=latest_commit,
+            task_id=cp.task_id,
+            unacknowledged_only=True,
+            related_stable_keys=cp_stable_keys,
+        )
+        if cp_stable_keys
+        else []
+    )
+
+    # Evaluate checkpoint freshness relative to latest_commit.
+    cp_freshness = FreshnessStatus.UNKNOWN
+    if latest_commit and linked_entities:
+        has_any = (
+            await db.execute(
+                select(CodeEntity.id)
+                .where(
+                    CodeEntity.repository_id == repository.id,
+                    CodeEntity.commit_sha == latest_commit,
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if has_any is not None:
+            target_by_key = {
+                e.stable_key: e
+                for e in (
+                    await db.execute(
+                        select(CodeEntity).where(
+                            CodeEntity.repository_id == repository.id,
+                            CodeEntity.commit_sha == latest_commit,
+                            CodeEntity.stable_key.in_({e.stable_key for e in linked_entities}),
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            }
+            if any(
+                (t := target_by_key.get(e.stable_key)) is None
+                or (e.entity_type != EntityType.FILE and e.signature != t.signature)
+                for e in linked_entities
+            ):
+                cp_freshness = FreshnessStatus.INVALIDATED
+            elif impact_warnings or commit_drift or cp.working_tree_dirty:
+                cp_freshness = FreshnessStatus.NEEDS_REVALIDATION
+            else:
+                cp_freshness = FreshnessStatus.CURRENT
+    elif impact_warnings or commit_drift or cp.working_tree_dirty:
+        cp_freshness = FreshnessStatus.NEEDS_REVALIDATION
+
+    warnings: list[str] = []
     if commit_drift:
         warnings.append(
             f"Repository moved from checkpoint commit {cp.commit_sha} to {latest_commit}; "
@@ -193,6 +279,11 @@ async def recover_checkpoint_summary(
         warnings.append(
             "Checkpoint was saved with uncommitted local edits (working_tree_dirty=true); "
             "verify local working tree state before continuing."
+        )
+    if impact_warnings:
+        warnings.append(
+            f"{len(impact_warnings)} unacknowledged impact warning(s) affect this checkpoint's "
+            "files or symbols."
         )
 
     return {
@@ -217,6 +308,15 @@ async def recover_checkpoint_summary(
         },
         "current_commit_sha": latest_commit,
         "commit_drift": commit_drift,
-        "needs_revalidation": commit_drift or cp.working_tree_dirty,
+        "needs_revalidation": (
+            commit_drift
+            or cp.working_tree_dirty
+            or bool(impact_warnings)
+            or cp_freshness in (FreshnessStatus.INVALIDATED, FreshnessStatus.NEEDS_REVALIDATION)
+        ),
+        "freshness_status": cp_freshness.value,
         "warnings": warnings,
+        "impact_warnings": impact_warnings,
+        "untrusted_data": True,
+        "trust_notice": UNTRUSTED_DATA_NOTICE,
     }

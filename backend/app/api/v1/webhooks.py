@@ -131,6 +131,13 @@ async def receive_github_webhook(
                         )
                     else:
                         branch.latest_commit_sha = after_sha
+                    job_payload: dict[str, Any] = {
+                        "delivery_id": x_github_delivery,
+                        "event": "push",
+                    }
+                    before_sha = str(payload.get("before", ""))
+                    if before_sha and before_sha != _ZERO_SHA:
+                        job_payload["before_sha"] = before_sha
                     job, _created = await enqueue_indexing_job(
                         db,
                         organization_id=repo.organization_id,
@@ -138,11 +145,94 @@ async def receive_github_webhook(
                         branch_name=branch_name,
                         commit_sha=after_sha,
                         job_type="full_index",
-                        payload={"delivery_id": x_github_delivery, "event": "push"},
+                        payload=job_payload,
                     )
                     job_id = job.id
         delivery.status = "processed"
         delivery.processed_at = _utcnow()
+    elif x_github_event == "pull_request":
+        action = str(payload.get("action", ""))
+        if action not in ("opened", "synchronize", "reopened"):
+            delivery.status = "ignored"
+            delivery.processed_at = _utcnow()
+        else:
+            raw_pr = payload.get("pull_request")
+            pr_info: dict[str, Any] = raw_pr if isinstance(raw_pr, dict) else {}
+            raw_head = pr_info.get("head")
+            raw_base = pr_info.get("base")
+            head: dict[str, Any] = raw_head if isinstance(raw_head, dict) else {}
+            base: dict[str, Any] = raw_base if isinstance(raw_base, dict) else {}
+            head_repo = head.get("repo")
+            base_repo = base.get("repo")
+            same_repo = (
+                isinstance(head_repo, dict)
+                and isinstance(base_repo, dict)
+                and head_repo.get("id") is not None
+                and base_repo.get("id") is not None
+                and str(head_repo["id"]) == str(base_repo["id"])
+            )
+            if not same_repo or not isinstance(base_repo, dict):
+                delivery.status = "ignored_fork_pr"
+                delivery.processed_at = _utcnow()
+            else:
+                head_sha = str(head.get("sha", ""))
+                head_ref = str(head.get("ref", ""))
+                base_sha = str(base.get("sha", ""))
+                provider_repo_id = str(base_repo["id"])
+                if head_sha and head_sha != _ZERO_SHA and head_ref:
+                    repos = (
+                        (
+                            await db.execute(
+                                select(Repository).where(
+                                    Repository.provider == "github",
+                                    Repository.provider_repo_id == provider_repo_id,
+                                    Repository.deleted_at.is_(None),
+                                )
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+                    for repo in repos:
+                        delivery.organization_id = repo.organization_id
+                        branch = (
+                            await db.execute(
+                                select(Branch).where(
+                                    Branch.repository_id == repo.id, Branch.name == head_ref
+                                )
+                            )
+                        ).scalar_one_or_none()
+                        if branch is None:
+                            db.add(
+                                Branch(
+                                    organization_id=repo.organization_id,
+                                    repository_id=repo.id,
+                                    name=head_ref,
+                                    latest_commit_sha=head_sha,
+                                    sync_status="pending",
+                                )
+                            )
+                        else:
+                            branch.latest_commit_sha = head_sha
+                        pr_payload: dict[str, Any] = {
+                            "delivery_id": x_github_delivery,
+                            "event": "pull_request",
+                            "action": action,
+                        }
+                        if base_sha and base_sha != _ZERO_SHA:
+                            pr_payload["base_sha"] = base_sha
+                        job, _created = await enqueue_indexing_job(
+                            db,
+                            organization_id=repo.organization_id,
+                            repository_id=repo.id,
+                            branch_name=head_ref,
+                            commit_sha=head_sha,
+                            job_type="incremental_sync",
+                            payload=pr_payload,
+                        )
+                        job_id = job.id
+                delivery.status = "processed"
+                delivery.processed_at = _utcnow()
     elif x_github_event == "installation":
         action = str(payload.get("action", ""))
         install_info = payload.get("installation")

@@ -2,7 +2,28 @@
 
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityResponse, Branch, ContextItem, Repository, apiFetch } from "@/lib/api";
+import {
+  ActivityResponse,
+  Branch,
+  ContextItem,
+  ImpactListResponse,
+  ImpactWarning,
+  Repository,
+  apiFetch,
+} from "@/lib/api";
+
+function freshnessBadgeClass(freshness: string): string {
+  switch (freshness) {
+    case "invalidated":
+      return "border-rose-700 text-rose-200";
+    case "needs_revalidation":
+      return "border-amber-700 text-amber-200";
+    case "current":
+      return "border-emerald-700 text-emerald-200";
+    default:
+      return "border-slate-700 text-slate-300";
+  }
+}
 
 export default function RepoDetailPage() {
   const params = useParams<{ id: string }>();
@@ -11,6 +32,7 @@ export default function RepoDetailPage() {
   const [repo, setRepo] = useState<Repository | null>(null);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [contexts, setContexts] = useState<ContextItem[]>([]);
+  const [impacts, setImpacts] = useState<ImpactWarning[]>([]);
   const [activity, setActivity] = useState<ActivityResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -19,15 +41,17 @@ export default function RepoDetailPage() {
   const load = useCallback(async () => {
     if (!repoId) return;
     try {
-      const [r, b, c, a] = await Promise.all([
+      const [r, b, c, imp, a] = await Promise.all([
         apiFetch<Repository>(`/api/v1/repositories/${repoId}`),
         apiFetch<Branch[]>(`/api/v1/repositories/${repoId}/branches`),
         apiFetch<{ items: ContextItem[] }>(`/api/v1/contexts?repository_id=${repoId}`),
+        apiFetch<ImpactListResponse>(`/api/v1/impact/${repoId}?unacknowledged_only=true`),
         apiFetch<ActivityResponse>(`/api/v1/repositories/${repoId}/activity`),
       ]);
       setRepo(r);
       setBranches(b);
       setContexts(c.items);
+      setImpacts(imp.items);
       setActivity(a);
       setError(null);
     } catch (err) {
@@ -51,6 +75,19 @@ export default function RepoDetailPage() {
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update status");
+    }
+  }
+
+  async function acknowledgeWarning(impactId: string) {
+    try {
+      await apiFetch(`/api/v1/impact/${impactId}/acknowledge`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      setMessage("Impact warning acknowledged.");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to acknowledge warning");
     }
   }
 
@@ -133,6 +170,55 @@ export default function RepoDetailPage() {
         )}
       </section>
 
+      <section aria-labelledby="impact-heading" className="space-y-3">
+        <h2 id="impact-heading" className="text-lg font-medium text-white">
+          Impact Warnings ({impacts.length})
+        </h2>
+        {impacts.length === 0 ? (
+          <p className="text-sm text-slate-400">No unacknowledged impact warnings.</p>
+        ) : (
+          <div className="space-y-3">
+            {impacts.map((w) => (
+              <div
+                key={w.id}
+                className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-slate-800 bg-slate-900/50 p-4"
+              >
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium text-white">{w.symbol_name ?? w.file_path}</span>
+                    <span className="font-mono text-xs text-slate-400">{w.file_path}</span>
+                    <span
+                      className={`rounded border px-2 py-0.5 text-xs ${
+                        w.severity === "high"
+                          ? "border-rose-700 text-rose-200"
+                          : "border-amber-700 text-amber-200"
+                      }`}
+                    >
+                      severity: {w.severity}
+                    </span>
+                  </div>
+                  <p className="font-mono text-xs text-slate-400">
+                    Evidence: {w.evidence_path.join(" -> ")}
+                  </p>
+                  {w.impacted_task_ids.length > 0 && (
+                    <p className="text-xs text-slate-400">
+                      Tasks: {w.impacted_task_ids.join(", ")}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => acknowledgeWarning(w.id)}
+                  className="rounded border border-sky-700 px-3 py-1 text-xs text-sky-200 hover:bg-sky-950 focus:outline-none focus:ring-2 focus:ring-sky-300"
+                >
+                  Acknowledge
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
       <section aria-labelledby="context-heading" className="space-y-3">
         <h2 id="context-heading" className="text-lg font-medium text-white">
           Shared Context ({contexts.length})
@@ -154,6 +240,11 @@ export default function RepoDetailPage() {
                     </span>
                     <span className="rounded border border-slate-700 px-2 py-0.5 text-slate-200">
                       status: {ctx.verification_status}
+                    </span>
+                    <span
+                      className={`rounded border px-2 py-0.5 ${freshnessBadgeClass(ctx.freshness_status || "unknown")}`}
+                    >
+                      freshness: {ctx.freshness_status || "unknown"}
                     </span>
                   </div>
                 </div>

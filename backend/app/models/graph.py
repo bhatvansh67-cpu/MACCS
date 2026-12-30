@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -181,4 +181,38 @@ class TaskEntityLink(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     user_id: Mapped[UUID | None] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+
+class ImpactAcknowledgement(UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "impact_acknowledgements"
+    __table_args__ = (
+        Index(
+            "ix_impact_acks_org_repo_impact",
+            "organization_id",
+            "repository_id",
+            "impact_result_id",
+        ),
+        Index("ix_impact_acks_agent_task", "impact_result_id", "actor_agent_id", "task_id"),
+        Index("ix_impact_acks_user_task", "impact_result_id", "actor_user_id", "task_id"),
+    )
+
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    repository_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("repositories.id", ondelete="CASCADE"), nullable=False
+    )
+    impact_result_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("impact_results.id", ondelete="CASCADE"), nullable=False
+    )
+    actor_user_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=True
+    )
+    actor_agent_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("agents.id", ondelete="CASCADE"), nullable=True
+    )
+    task_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    acknowledged_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )

@@ -14,10 +14,10 @@ Both transports share `app/integrations/mcp/server.py` and delegate strictly to 
 5. `save_context` *(agents default to `unverified`/`proposed`; secret-scanned)*
 6. `save_checkpoint` *(keyed by `(repository_id, branch, task_id)`; `working_tree_dirty`)*
 7. `recover_checkpoint`
-8. `check_context_freshness` *(baseline commit equality; full diff traversal in Phase 4)*
+8. `check_context_freshness` *(commit-relative 5-state `FreshnessStatus`: `current`, `needs_revalidation`, `invalidated`, `historical`, `unknown` via `/api/v1/contexts/{context_id}`)*
 9. `get_agent_activity`
-10. `analyze_change_impact` *(contract stub → live in Phase 4)*
-11. `acknowledge_impact_warning` *(contract stub → live in Phase 4)*
+10. `analyze_change_impact` *(live NetworkX reverse-dependency warnings via `GET /api/v1/impact/{repository_id}` with optional `commit_sha`, `branch`, `task_id`, `unacknowledged_only`)*
+11. `acknowledge_impact_warning` *(per-actor/per-task acknowledgement via `POST /api/v1/impact/{impact_id}/acknowledge` with optional `task_id`)*
 
 ## Resources
 - `maccs://repos/{repo_id}/overview`
