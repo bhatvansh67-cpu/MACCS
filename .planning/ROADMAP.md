@@ -9,7 +9,7 @@ Maps TRD §20 (Phases 1–7) and PRD §14 (Releases R0–R4) cleanly, with the *
 - [x] **Phase 1: Foundation & Contracts** - Verify GA stack, scaffold monorepo, Docker Compose, DB schema, Auth & AuthZ
 - [x] **Phase 2: GitHub & TS/JS Indexing** - GitHub App, webhook receiver, job worker, Tree-sitter TS/JS parser & import graph
 - [x] **Phase 3: Shared Context, Checkpoints & MCP** - Context CRUD/history, exact+FTS retrieval, checkpoints (`task_id`), REST `/api/v1`, MCP (HTTP+stdio), minimal UI
-- [ ] **Phase 4: Sync, Invalidation & Impact** - Incremental diffing (incl. merges/force-push & same-repo PRs), NetworkX traversal, freshness engine, per-actor/task warnings & N-user/M-agent MVP Gate E2E
+- [x] **Phase 4: Sync, Invalidation & Impact** - Incremental diffing (incl. merges/force-push & same-repo PRs), NetworkX traversal, freshness engine, per-actor/task warnings & N-user/M-agent MVP Gate E2E
 - [ ] **Phase 5: Context Optimization & Evals** - Add `pgvector` + configurable embeddings, ranking, dedup, compression, budgets, delta/cache, eval suite
 - [ ] **Phase 6: Visual Intelligence & Analytics** - Cytoscape.js bounded subgraph UI, conflict resolution, context health & token analytics
 - [ ] **Phase 7: Hardening & Production v1** - SCIP for TS, audit/retention/deletion, security & prompt-injection review, load tests, backups, runbooks
@@ -121,7 +121,14 @@ Plans:
 **Requirements**: [REQ-053, REQ-054, REQ-055, REQ-056, REQ-057, REQ-058, REQ-059, NFR-007]
 **Success Criteria** (what must be TRUE):
   1. Hybrid FTS + `pgvector` retrieval with ranking, dedup, compression, and budgets demonstrates measurable token reduction against a defined baseline without task-quality regression.
-**Plans**: TBD
+**Plans**: 2 plans
+
+Plans:
+**Wave 1**
+- [ ] 05-01: Configurable embeddings, ContextEmbedding (Alembic 0003), hybrid FTS+vector ranking & state-preserving deduplication
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 05-02: Lossless compression, token budgets, delta retrieval, LRU cache, telemetry, OpenAPI & eval suite
 
 ### Phase 6: Visual Intelligence & Analytics
 
@@ -148,8 +155,8 @@ Plans:
 | 1. Foundation & Contracts | 1/1 | Complete | 2026-12-30 |
 | 2. GitHub & TS/JS Indexing | 1/1 | Complete | 2026-12-30 |
 | 3. Shared Context, Checkpoints & MCP | 1/1 | Complete | 2026-12-30 |
-| 4. Sync, Invalidation & Impact | 0/3 | Planned | - |
-| 5. Context Optimization & Evals | 0/TBD | Not started | - |
+| 4. Sync, Invalidation & Impact | 3/3 | Complete | 2026-12-30 |
+| 5. Context Optimization & Evals | 0/2 | Planned | - |
 | 6. Visual Intelligence & Analytics | 0/TBD | Not started | - |
 | 7. Hardening & Production v1 | 0/TBD | Not started | - |
 
