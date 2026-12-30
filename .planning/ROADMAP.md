@@ -137,7 +137,17 @@ Plans:
 **Requirements**: [REQ-025, REQ-026, REQ-027, REQ-036, REQ-048, REQ-071, REQ-072, REQ-073, REQ-074, REQ-085]
 **Success Criteria** (what must be TRUE):
   1. Bounded subgraph UI renders up to a few thousand nodes interactively with accessible non-color status labels, Playwright E2E, and keyboard navigation passing.
-**Plans**: TBD
+**Plans**: 3 plans
+
+Plans:
+**Wave 1**
+- [ ] 06-01: Private/shared context scopes, structured decision rationale, conflict resolution workflow & checkpoint history
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 06-02: Bounded Cytoscape subgraph & token/health analytics APIs, AgentSubscription (Alembic 0004), SSE stream & HMAC webhooks
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 06-03: Cytoscape.js accessible SubgraphExplorer, Conflict Resolution & Token Analytics UI, Checkpoint History & SSE live refresh
 
 ### Phase 7: Hardening & Production v1
 
@@ -157,7 +167,7 @@ Plans:
 | 3. Shared Context, Checkpoints & MCP | 1/1 | Complete | 2026-12-30 |
 | 4. Sync, Invalidation & Impact | 3/3 | Complete | 2026-12-30 |
 | 5. Context Optimization & Evals | 2/2 | Complete | 2026-12-30 |
-| 6. Visual Intelligence & Analytics | 0/TBD | Not started | - |
+| 6. Visual Intelligence & Analytics | 0/3 | Planned | - |
 | 7. Hardening & Production v1 | 0/TBD | Not started | - |
 
 ## Explicitly Deferred (Post-v1 / YAGNI)
