@@ -9,6 +9,8 @@ from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.domain.events import publish_repo_event
+from app.intelligence.compression import retrieval_cache
 from app.intelligence.impact import (
     EntitySnapshot,
     classify_entity_diffs,
@@ -581,4 +583,25 @@ async def index_repository_snapshot(
         repo.index_status = "indexed"
 
     await db.commit()
+    retrieval_cache.invalidate_repo(repository_id)
+    event_payload = {
+        "branch": branch_name,
+        "commit_sha": commit_sha,
+        "impacts_recorded": impacts_recorded,
+    }
+    await publish_repo_event(
+        db,
+        organization_id=organization_id,
+        repository_id=repository_id,
+        event_type="repository.indexed",
+        payload=event_payload,
+    )
+    if impacts_recorded > 0:
+        await publish_repo_event(
+            db,
+            organization_id=organization_id,
+            repository_id=repository_id,
+            event_type="impact.detected",
+            payload=event_payload,
+        )
     return coverage

@@ -31,11 +31,12 @@ from app.models.identity import (
     User,
     UserSession,
 )
-from app.models.ops import IndexingJob, RetrievalEvent, WebhookDelivery
+from app.models.ops import AgentSubscription, IndexingJob, RetrievalEvent, WebhookDelivery
 
 __all__ = [
     "Agent",
     "AgentSession",
+    "AgentSubscription",
     "ApiCredential",
     "AuditEvent",
     "Base",

@@ -9,6 +9,7 @@ from app.core.database import get_db
 from app.core.permissions import ActorContext
 from app.domain.checkpoints.service import (
     get_latest_checkpoint,
+    list_checkpoint_history,
     recover_checkpoint_summary,
     save_checkpoint,
 )
@@ -87,6 +88,22 @@ async def latest_checkpoint(
     if cp is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Checkpoint not found")
     return CheckpointResponse.model_validate(cp)
+
+
+@router.get("/history", response_model=list[CheckpointResponse])
+async def checkpoint_history(
+    repository_id: UUID,
+    branch: str | None = Query(default=None),
+    task_id: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    actor: ActorContext = Depends(get_current_actor),  # noqa: B008
+    db: AsyncSession = Depends(get_db),  # noqa: B008
+) -> list[CheckpointResponse]:
+    repo = await _load_repo(db, actor, repository_id)
+    rows = await list_checkpoint_history(
+        db, actor=actor, repository=repo, branch_name=branch, task_id=task_id, limit=limit
+    )
+    return [CheckpointResponse.model_validate(cp) for cp in rows]
 
 
 @router.post("/recover", response_model=CheckpointRecoverResponse)

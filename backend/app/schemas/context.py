@@ -1,8 +1,8 @@
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.domain.impact.service import UNTRUSTED_DATA_NOTICE
 from app.models.enums import ContextType, FreshnessStatus, SourceType, VerificationStatus
@@ -21,6 +21,9 @@ class ContextCreate(BaseModel):
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     valid_from_commit: str | None = Field(default=None, max_length=64)
     supersedes_id: UUID | None = None
+    scope: Literal["shared", "private"] = "shared"
+    decision_rationale: str | None = Field(default=None, max_length=4000)
+    rejected_alternatives: list[str] = Field(default_factory=list)
     related_files: list[str] = Field(default_factory=list)
     related_symbols: list[str] = Field(default_factory=list)
 
@@ -54,6 +57,47 @@ class ContextResponse(BaseModel):
     updated_at: datetime
     freshness_status: FreshnessStatus = FreshnessStatus.UNKNOWN
     linked_entity_ids: list[UUID] = Field(default_factory=list)
+    decision_rationale: str | None = None
+    rejected_alternatives: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _extract_structured_rationale(self) -> "ContextResponse":
+        payload = self.structured_payload or {}
+        if self.decision_rationale is None and isinstance(payload.get("decision_rationale"), str):
+            self.decision_rationale = payload["decision_rationale"]
+        if not self.rejected_alternatives and isinstance(
+            payload.get("rejected_alternatives"), list
+        ):
+            self.rejected_alternatives = [str(x) for x in payload["rejected_alternatives"]]
+        return self
+
+
+class ContextConflictCreate(BaseModel):
+    repository_id: UUID
+    record_a_id: UUID
+    record_b_id: UUID
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+class ContextConflictResolveRequest(BaseModel):
+    winning_record_id: UUID | None = None
+    resolution_note: str | None = Field(default=None, max_length=2000)
+
+
+class ContextConflictResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    organization_id: UUID
+    repository_id: UUID
+    record_a_id: UUID
+    record_b_id: UUID
+    reason: str
+    status: str
+    resolved_by_user_id: UUID | None
+    resolved_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
 
 
 class ContextRetrieveRequest(BaseModel):

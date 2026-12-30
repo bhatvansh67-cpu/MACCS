@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.permissions import ActorContext, require_repo_access
+from app.intelligence.compression import retrieval_cache
 from app.models.context import Checkpoint, CheckpointEntityLink, ContextEntityLink, ContextRecord
 from app.models.enums import EntityType, FreshnessStatus
 from app.models.graph import Branch, CodeEntity, ImpactAcknowledgement, ImpactResult, TaskEntityLink
@@ -120,6 +121,7 @@ async def acknowledge_impact(
     db.add(ack)
     await db.commit()
     await db.refresh(ack)
+    retrieval_cache.invalidate_repo(impact.repository_id)
     return impact, ack
 
 

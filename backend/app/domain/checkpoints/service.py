@@ -174,6 +174,59 @@ async def get_latest_checkpoint(
     return (await db.execute(stmt)).scalar_one_or_none()
 
 
+async def list_checkpoint_history(
+    db: AsyncSession,
+    *,
+    actor: ActorContext,
+    repository: Repository,
+    branch_name: str | None = None,
+    task_id: str | None = None,
+    limit: int = 50,
+) -> list[Checkpoint]:
+    """Return ordered checkpoint supersession history (newest active -> superseded ancestors)."""
+    require_repo_access(
+        actor, repository.organization_id, repository.id, required_scope="checkpoint:read"
+    )
+    stmt = select(Checkpoint).where(
+        Checkpoint.organization_id == repository.organization_id,
+        Checkpoint.repository_id == repository.id,
+        Checkpoint.deleted_at.is_(None),
+    )
+    if branch_name:
+        branch = await resolve_branch(db, repository.id, branch_name)
+        if branch is None:
+            if branch_name == repository.default_branch:
+                stmt = stmt.where(Checkpoint.branch_id.is_(None))
+            else:
+                return []
+        else:
+            stmt = stmt.where(Checkpoint.branch_id == branch.id)
+    if task_id:
+        stmt = stmt.where(Checkpoint.task_id == task_id)
+    rows = list(
+        (await db.execute(stmt.order_by(Checkpoint.created_at.desc()).limit(limit))).scalars().all()
+    )
+    if len(rows) <= 1:
+        return rows
+    # Deterministic chain walk: start from heads (not superseded by any loaded checkpoint)
+    # so microsecond timestamp ties on SQLite never invert supersedes_id order.
+    by_id = {cp.id: cp for cp in rows}
+    superseded_set = {cp.supersedes_id for cp in rows if cp.supersedes_id in by_id}
+    heads = [cp for cp in rows if cp.id not in superseded_set]
+    ordered: list[Checkpoint] = []
+    seen: set[UUID] = set()
+    for head in heads:
+        cur: Checkpoint | None = head
+        while cur is not None and cur.id not in seen:
+            seen.add(cur.id)
+            ordered.append(cur)
+            cur = by_id.get(cur.supersedes_id) if cur.supersedes_id else None
+    for cp in rows:
+        if cp.id not in seen:
+            ordered.append(cp)
+    return ordered
+
+
 async def recover_checkpoint_summary(
     db: AsyncSession,
     *,

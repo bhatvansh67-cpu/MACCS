@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.logging import request_id_var
 from app.core.permissions import ActorContext, require_org_member, require_repo_access
+from app.domain.events import publish_repo_event
 from app.domain.impact.service import (
     UNTRUSTED_DATA_NOTICE,
     evaluate_context_freshness_batch,
@@ -29,7 +30,7 @@ from app.intelligence.embeddings import cosine_similarity, embed_texts
 from app.intelligence.retrieval import deduplicate_candidates, score_candidate
 from app.intelligence.snapshot import scan_for_secrets
 from app.intelligence.token_estimator import ESTIMATION_METHOD, estimate_tokens
-from app.models.context import ContextEmbedding, ContextEntityLink, ContextRecord
+from app.models.context import ContextConflict, ContextEmbedding, ContextEntityLink, ContextRecord
 from app.models.enums import ContextType, FreshnessStatus, SourceType, VerificationStatus
 from app.models.graph import Branch, CodeEntity
 from app.models.identity import Repository
@@ -53,6 +54,32 @@ def assert_no_secrets(*values: Any) -> None:
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
+
+
+def is_context_visible(record: ContextRecord, actor: ActorContext) -> bool:
+    """Private context records are visible strictly to their creating user or agent (REQ-025)."""
+    if record.scope != "private":
+        return True
+    if actor.kind == "user":
+        return actor.user_id is not None and record.created_by_user_id == actor.user_id
+    if actor.kind == "agent":
+        return actor.agent_id is not None and record.created_by_agent_id == actor.agent_id
+    return False
+
+
+def visible_scope_clause(actor: ActorContext) -> Any:
+    """SQLAlchemy predicate restricting scope='private' records to the owning actor."""
+    if actor.kind == "user" and actor.user_id is not None:
+        return or_(
+            ContextRecord.scope != "private",
+            ContextRecord.created_by_user_id == actor.user_id,
+        )
+    if actor.kind == "agent" and actor.agent_id is not None:
+        return or_(
+            ContextRecord.scope != "private",
+            ContextRecord.created_by_agent_id == actor.agent_id,
+        )
+    return ContextRecord.scope != "private"
 
 
 def compute_baseline_freshness(record: ContextRecord, target_commit: str | None) -> FreshnessStatus:
@@ -117,13 +144,23 @@ async def create_context_record(
     confidence: float | None = None,
     valid_from_commit: str | None = None,
     supersedes_id: UUID | None = None,
+    scope: str = "shared",
+    decision_rationale: str | None = None,
+    rejected_alternatives: list[str] | None = None,
     related_files: list[str] | None = None,
     related_symbols: list[str] | None = None,
 ) -> tuple[ContextRecord, list[UUID]]:
     require_repo_access(
         actor, repository.organization_id, repository.id, required_scope="context:write"
     )
-    assert_no_secrets(title, content, structured_payload, source_reference)
+    if scope not in ("shared", "private"):
+        raise ValueError("scope must be 'shared' or 'private'")
+    merged_payload = dict(structured_payload or {})
+    if decision_rationale is not None:
+        merged_payload["decision_rationale"] = decision_rationale
+    if rejected_alternatives:
+        merged_payload["rejected_alternatives"] = list(rejected_alternatives)
+    assert_no_secrets(title, content, merged_payload, source_reference)
 
     # Strict TRD §5.4 guard: agents may never self-mark context as verified or conflicted.
     if actor.kind == "agent":
@@ -160,14 +197,14 @@ async def create_context_record(
         context_type=context_type,
         title=title,
         content=content,
-        structured_payload=structured_payload,
+        structured_payload=merged_payload,
         source_type=source_type,
         source_reference=source_reference,
         verification_status=status,
         confidence=confidence,
         valid_from_commit=commit_basis,
         supersedes_id=supersedes_id,
-        scope="shared",
+        scope=scope,
         created_by_user_id=actor.user_id if actor.kind == "user" else None,
         created_by_agent_id=actor.agent_id if actor.kind == "agent" else None,
     )
@@ -194,7 +231,9 @@ async def create_context_record(
 
     settings = get_settings()
     if settings.embedding_provider != "none":
-        vectors = await embed_texts([f"{title}\n{content}"], settings)
+        rationale_txt = merged_payload.get("decision_rationale") or ""
+        embed_input = f"{title}\n{content}\n{rationale_txt}".strip()
+        vectors = await embed_texts([embed_input], settings)
         if vectors:
             db.add(
                 ContextEmbedding(
@@ -210,6 +249,7 @@ async def create_context_record(
 
     await db.commit()
     await db.refresh(record)
+    retrieval_cache.invalidate_repo(repository.id)
     return record, linked_ids
 
 
@@ -222,12 +262,195 @@ async def verify_or_dispute_context(
 ) -> ContextRecord:
     """Human-only status transition; preserves history rather than overwriting claims."""
     require_org_member(actor, record.organization_id)
+    if not is_context_visible(record, actor):
+        raise LookupError("Context not found")
     if actor.kind != "user":
         raise PermissionError("Only human organization members may verify or dispute context")
     record.verification_status = new_status
     await db.commit()
     await db.refresh(record)
+    retrieval_cache.invalidate_repo(record.repository_id)
     return record
+
+
+async def create_context_conflict(
+    db: AsyncSession,
+    *,
+    actor: ActorContext,
+    repository: Repository,
+    record_a_id: UUID,
+    record_b_id: UUID,
+    reason: str,
+) -> ContextConflict:
+    require_repo_access(
+        actor, repository.organization_id, repository.id, required_scope="context:write"
+    )
+    if actor.kind != "user":
+        raise PermissionError("Only human organization members may flag context conflicts")
+    if record_a_id == record_b_id:
+        raise ValueError("Conflict requires two distinct context records")
+    assert_no_secrets(reason)
+
+    rows = list(
+        (
+            await db.execute(
+                select(ContextRecord).where(
+                    ContextRecord.organization_id == repository.organization_id,
+                    ContextRecord.repository_id == repository.id,
+                    ContextRecord.deleted_at.is_(None),
+                    ContextRecord.id.in_([record_a_id, record_b_id]),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    by_id = {r.id: r for r in rows if is_context_visible(r, actor)}
+    rec_a, rec_b = by_id.get(record_a_id), by_id.get(record_b_id)
+    if rec_a is None or rec_b is None:
+        raise LookupError("Context record not found")
+
+    rec_a.verification_status = VerificationStatus.CONFLICTED
+    rec_b.verification_status = VerificationStatus.CONFLICTED
+    conflict = ContextConflict(
+        organization_id=repository.organization_id,
+        repository_id=repository.id,
+        record_a_id=rec_a.id,
+        record_b_id=rec_b.id,
+        reason=reason,
+        status="open",
+    )
+    db.add(conflict)
+    await db.commit()
+    await db.refresh(conflict)
+    retrieval_cache.invalidate_repo(repository.id)
+    await publish_repo_event(
+        db,
+        organization_id=repository.organization_id,
+        repository_id=repository.id,
+        event_type="context.conflict_created",
+        payload={
+            "conflict_id": str(conflict.id),
+            "record_a_id": str(rec_a.id),
+            "record_b_id": str(rec_b.id),
+        },
+    )
+    return conflict
+
+
+async def list_context_conflicts(
+    db: AsyncSession,
+    *,
+    actor: ActorContext,
+    repository: Repository,
+    status_filter: str | None = None,
+) -> list[ContextConflict]:
+    require_repo_access(
+        actor, repository.organization_id, repository.id, required_scope="context:read"
+    )
+    stmt = select(ContextConflict).where(
+        ContextConflict.organization_id == repository.organization_id,
+        ContextConflict.repository_id == repository.id,
+    )
+    if status_filter:
+        stmt = stmt.where(ContextConflict.status == status_filter)
+    conflicts = list(
+        (await db.execute(stmt.order_by(ContextConflict.created_at.desc()))).scalars().all()
+    )
+    if not conflicts:
+        return []
+    rec_ids = {c.record_a_id for c in conflicts} | {c.record_b_id for c in conflicts}
+    recs = {
+        r.id: r
+        for r in (
+            await db.execute(
+                select(ContextRecord).where(
+                    ContextRecord.organization_id == repository.organization_id,
+                    ContextRecord.id.in_(rec_ids),
+                    ContextRecord.deleted_at.is_(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    }
+    return [
+        c
+        for c in conflicts
+        if (ra := recs.get(c.record_a_id)) is not None
+        and (rb := recs.get(c.record_b_id)) is not None
+        and is_context_visible(ra, actor)
+        and is_context_visible(rb, actor)
+    ]
+
+
+async def resolve_context_conflict(
+    db: AsyncSession,
+    *,
+    actor: ActorContext,
+    conflict_id: UUID,
+    winning_record_id: UUID | None = None,
+    resolution_note: str | None = None,
+) -> ContextConflict:
+    conflict = (
+        await db.execute(select(ContextConflict).where(ContextConflict.id == conflict_id))
+    ).scalar_one_or_none()
+    if conflict is None or conflict.organization_id not in actor.org_roles:
+        raise LookupError("Conflict not found")
+    if actor.kind != "user":
+        raise PermissionError("Only human organization members may resolve context conflicts")
+    require_org_member(actor, conflict.organization_id)
+    if winning_record_id is not None and winning_record_id not in (
+        conflict.record_a_id,
+        conflict.record_b_id,
+    ):
+        raise ValueError("winning_record_id must match record_a_id or record_b_id")
+    assert_no_secrets(resolution_note)
+
+    recs = {
+        r.id: r
+        for r in (
+            await db.execute(
+                select(ContextRecord).where(
+                    ContextRecord.organization_id == conflict.organization_id,
+                    ContextRecord.id.in_([conflict.record_a_id, conflict.record_b_id]),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    }
+    for r in recs.values():
+        if not is_context_visible(r, actor):
+            raise LookupError("Conflict not found")
+
+    conflict.status = "resolved"
+    conflict.resolved_by_user_id = actor.user_id
+    conflict.resolved_at = _utcnow()
+    if resolution_note:
+        conflict.reason = f"{conflict.reason}\n[Resolution]: {resolution_note}"
+
+    if winning_record_id is not None:
+        for rid, rec in recs.items():
+            if rid == winning_record_id:
+                rec.verification_status = VerificationStatus.VERIFIED
+            elif rec.verification_status == VerificationStatus.CONFLICTED:
+                rec.verification_status = VerificationStatus.UNVERIFIED
+
+    await db.commit()
+    await db.refresh(conflict)
+    retrieval_cache.invalidate_repo(conflict.repository_id)
+    await publish_repo_event(
+        db,
+        organization_id=conflict.organization_id,
+        repository_id=conflict.repository_id,
+        event_type="context.conflict_resolved",
+        payload={
+            "conflict_id": str(conflict.id),
+            "winning_record_id": str(winning_record_id) if winning_record_id else None,
+        },
+    )
+    return conflict
 
 
 def _tokenize_query(query: str) -> list[str]:
@@ -271,7 +494,7 @@ async def retrieve_context_package(
                 max_items,
                 token_budget,
                 compress,
-                str(actor.agent_id or actor.user_id or ""),
+                f"{actor.kind}:{actor.agent_id or actor.user_id or ''}",
             ],
             separators=(",", ":"),
         ).encode("utf-8")
@@ -318,6 +541,7 @@ async def retrieve_context_package(
         ContextRecord.organization_id == repository.organization_id,
         ContextRecord.repository_id == repository.id,
         ContextRecord.deleted_at.is_(None),
+        visible_scope_clause(actor),
     )
     if branch is not None:
         base = base.where(
@@ -372,6 +596,7 @@ async def retrieve_context_package(
                     ContextRecord.organization_id == repository.organization_id,
                     ContextRecord.repository_id == repository.id,
                     ContextRecord.deleted_at.is_(None),
+                    visible_scope_clause(actor),
                     text(
                         "context_records.search_vector @@ plainto_tsquery('english', :q)"
                     ).bindparams(q=task),
@@ -382,7 +607,8 @@ async def retrieve_context_package(
     else:
         terms = _tokenize_query(task)
         for rec in all_candidates:
-            haystack = f"{rec.title} {rec.content} {rec.source_reference}".lower()
+            rationale_text = (rec.structured_payload or {}).get("decision_rationale", "")
+            haystack = f"{rec.title} {rec.content} {rec.source_reference} {rationale_text}".lower()
             hits = sum(1 for t in terms if t in haystack)
             if hits > 0:
                 fts_scores[rec.id] = float(hits) / max(1, len(terms))
@@ -478,14 +704,38 @@ async def retrieve_context_package(
     for rec in selected:
         freshness = freshness_map.get(rec.id, FreshnessStatus.UNKNOWN)
         raw_content = rec.content
-        baseline_tokens += estimate_tokens(f"{rec.title}\n{raw_content}")
+        payload_dict = rec.structured_payload or {}
+        raw_rationale = (
+            payload_dict["decision_rationale"]
+            if isinstance(payload_dict.get("decision_rationale"), str)
+            else None
+        )
+        rej_alts = (
+            [str(x) for x in payload_dict["rejected_alternatives"]]
+            if isinstance(payload_dict.get("rejected_alternatives"), list)
+            else []
+        )
+        rationale_suffix = (
+            f"\nRationale: {raw_rationale}\nRejected: {', '.join(rej_alts)}"
+            if (raw_rationale or rej_alts)
+            else ""
+        )
+        baseline_tokens += estimate_tokens(f"{rec.title}\n{raw_content}{rationale_suffix}")
         final_content = compress_item_text(raw_content) if compress else raw_content
+        final_rationale = (
+            compress_item_text(raw_rationale)
+            if (compress and raw_rationale is not None)
+            else raw_rationale
+        )
         items.append(
             {
                 "id": str(rec.id),
                 "context_type": rec.context_type.value,
+                "scope": rec.scope,
                 "title": rec.title,
                 "content": final_content,
+                "decision_rationale": final_rationale,
+                "rejected_alternatives": rej_alts,
                 "verification_status": rec.verification_status.value,
                 "freshness_status": freshness.value,
                 "match_reason": "exact_entity" if rec.id in exact_record_ids else "hybrid",

@@ -8,6 +8,7 @@ from app.api.v1 import (
     impact,
     organizations,
     repositories,
+    subscriptions,
     webhooks,
 )
 
@@ -20,3 +21,4 @@ api_v1_router.include_router(webhooks.router)
 api_v1_router.include_router(contexts.router)
 api_v1_router.include_router(checkpoints.router)
 api_v1_router.include_router(impact.router)
+api_v1_router.include_router(subscriptions.router)

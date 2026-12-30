@@ -119,6 +119,11 @@ class RetrievalCache:
         while len(self._store) > self._max_entries:
             self._store.popitem(last=False)
 
+    def invalidate_repo(self, repository_id: object) -> None:
+        target = str(repository_id)
+        for key in [k for k in self._store if k.split(":", 2)[1:2] == [target]]:
+            self._store.pop(key, None)
+
     def clear(self) -> None:
         self._store.clear()
 
