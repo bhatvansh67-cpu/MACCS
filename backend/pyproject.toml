@@ -22,6 +22,7 @@ dependencies = [
     "tree-sitter-javascript>=0.23,<1.0",
     "PyJWT[crypto]>=2.10,<3.0",
     "mcp>=1.6,<2.0",
+    "networkx>=3.4,<4.0",
 ]
 
 [dependency-groups]
@@ -61,7 +62,7 @@ plugins = ["pydantic.mypy"]
 exclude = ["migrations/"]
 
 [[tool.mypy.overrides]]
-module = ["pythonjsonlogger.*", "itsdangerous.*", "opentelemetry.*"]
+module = ["pythonjsonlogger.*", "itsdangerous.*", "opentelemetry.*", "networkx.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import signal
+import time
 from collections.abc import Awaitable, Callable
 
 from sqlalchemy import select
@@ -11,6 +12,7 @@ from app.core.database import check_database, dispose_engine, get_session_factor
 from app.core.logging import configure_logging
 from app.domain.indexing.queue import claim_next_job, mark_job_failed, mark_job_succeeded
 from app.domain.indexing.service import index_repository_snapshot
+from app.domain.retention.service import sweep_all
 from app.integrations.github.client import GitHubAppClient, GitHubClientError, load_private_key
 from app.intelligence.snapshot import SnapshotSafetyError, load_tarball_snapshot
 from app.models.identity import Repository, RepositoryInstallation
@@ -61,6 +63,17 @@ async def default_indexing_handler(db: AsyncSession, job: IndexingJob) -> None:
         max_file_bytes=settings.index_max_file_bytes,
         max_files=settings.index_max_files,
     )
+    payload = job.payload_json or {}
+    raw_parents = payload.get("parent_shas")
+    parent_shas: list[str] = (
+        [str(p) for p in raw_parents if p] if isinstance(raw_parents, list) else []
+    )
+    before_sha = str(payload["before_sha"]) if payload.get("before_sha") else None
+    base_sha = str(payload["base_sha"]) if payload.get("base_sha") else None
+    if before_sha and before_sha not in parent_shas:
+        parent_shas.append(before_sha)
+    baseline_sha = base_sha or before_sha
+    commit_message = str(payload["commit_message"]) if payload.get("commit_message") else None
     await index_repository_snapshot(
         db,
         organization_id=job.organization_id,
@@ -68,6 +81,9 @@ async def default_indexing_handler(db: AsyncSession, job: IndexingJob) -> None:
         branch_name=job.branch_name,
         commit_sha=job.commit_sha,
         bundle=bundle,
+        parent_shas=parent_shas or None,
+        baseline_sha=baseline_sha,
+        commit_message=commit_message,
     )
 
 
@@ -132,8 +148,16 @@ async def run_worker(poll_interval_seconds: float | None = None) -> None:
         logger.warning("worker_database_not_ready_at_startup")
 
     factory = get_session_factory()
+    last_sweep = 0.0
     while not stop_event.is_set():
         try:
+            if time.monotonic() - last_sweep > 86400:  # daily retention sweep
+                last_sweep = time.monotonic()
+                try:
+                    async with factory() as sweep_session:
+                        await sweep_all(sweep_session)
+                except Exception:
+                    logger.exception("retention_sweep_failed")
             async with factory() as session:
                 processed = await process_one_job(session)
             if not processed:

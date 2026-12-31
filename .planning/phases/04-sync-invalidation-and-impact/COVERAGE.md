@@ -1,0 +1,1 @@
+No external API integration: Phase 4 processes inbound GitHub `pull_request` webhook deliveries alongside existing `push` deliveries using the Phase 2 `GitHubAppClient.download_tarball` snapshot loader and introduces zero new external third-party APIs or SDKs.

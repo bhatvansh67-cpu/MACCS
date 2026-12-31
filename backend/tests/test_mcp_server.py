@@ -96,3 +96,17 @@ async def test_mcp_tool_catalog_and_end_to_end_dispatch(db_session: AsyncSession
         {"repository_id": repo_id, "task_id": "mcp-task-1"},
     )
     assert rec["checkpoint"]["task_id"] == "mcp-task-1"
+    assert rec["untrusted_data"] is True
+
+    _c4, impact_res = await mcp.call_tool(
+        "analyze_change_impact",
+        {"repository_id": repo_id, "unacknowledged_only": True},
+    )
+    assert impact_res["untrusted_data"] is True
+    assert impact_res["items"] == []
+
+    _c5, fresh_res = await mcp.call_tool(
+        "check_context_freshness",
+        {"repository_id": repo_id, "context_id": saved["id"]},
+    )
+    assert fresh_res["freshness_status"] == "unknown"

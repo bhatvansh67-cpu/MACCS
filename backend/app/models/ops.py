@@ -102,3 +102,22 @@ class RetrievalEvent(UUIDPrimaryKeyMixin, Base):
     cache_hit: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     latency_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class AgentSubscription(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "agent_subscriptions"
+    __table_args__ = (Index("ix_agent_subscriptions_org_repo", "organization_id", "repository_id"),)
+
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    repository_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("repositories.id", ondelete="CASCADE"), nullable=False
+    )
+    agent_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("agents.id", ondelete="SET NULL"), nullable=True
+    )
+    callback_url: Mapped[str] = mapped_column(String(1024), nullable=False)
+    secret: Mapped[str] = mapped_column(String(255), nullable=False)
+    event_types: Mapped[list[Any]] = mapped_column(JSONType, nullable=False, default=list)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)

@@ -5,6 +5,7 @@ from app.models.context import (
     Checkpoint,
     CheckpointEntityLink,
     ContextConflict,
+    ContextEmbedding,
     ContextEntityLink,
     ContextRecord,
 )
@@ -14,6 +15,7 @@ from app.models.graph import (
     CodeEntity,
     Commit,
     DependencyEdge,
+    ImpactAcknowledgement,
     ImpactResult,
     TaskEntityLink,
 )
@@ -26,14 +28,16 @@ from app.models.identity import (
     OrganizationMember,
     Repository,
     RepositoryInstallation,
+    RetentionPolicy,
     User,
     UserSession,
 )
-from app.models.ops import IndexingJob, RetrievalEvent, WebhookDelivery
+from app.models.ops import AgentSubscription, IndexingJob, RetrievalEvent, WebhookDelivery
 
 __all__ = [
     "Agent",
     "AgentSession",
+    "AgentSubscription",
     "ApiCredential",
     "AuditEvent",
     "Base",
@@ -44,15 +48,18 @@ __all__ = [
     "CodeEntity",
     "Commit",
     "ContextConflict",
+    "ContextEmbedding",
     "ContextEntityLink",
     "ContextRecord",
     "DependencyEdge",
+    "ImpactAcknowledgement",
     "ImpactResult",
     "IndexingJob",
     "Organization",
     "OrganizationMember",
     "Repository",
     "RepositoryInstallation",
+    "RetentionPolicy",
     "RetrievalEvent",
     "TaskEntityLink",
     "User",

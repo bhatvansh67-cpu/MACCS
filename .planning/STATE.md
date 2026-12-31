@@ -1,36 +1,61 @@
-# MACCS Project State
+---
+gsd_state_version: "1.0"
+milestone: v1
+milestone_name: / YAGNI)
+current_phase: 7
+current_phase_name: Hardening & Production v1
+status: planned
+stopped_at: Phase 7 planned (07-01, 07-02, 07-03)
+last_updated: "2026-12-30T17:12:00Z"
+last_activity: 2026-12-30
+last_activity_desc: Phase 6 planned (3 waves, 6 tasks)
+progress:
+  total_phases: 7
+  completed_phases: 6
+  total_plans: 11
+  completed_plans: 11
+  percent: 86
+---
 
-**Last updated:** 2026-12-30
-**Current Phase:** Phase 4 — Sync, Invalidation & Impact — **MVP Gate** (ready for `/gsd-discuss-phase 4`)
-**Status:** Phases 1–3 complete (25/25 pytest, strict mypy, ruff, OpenAPI, Next.js build green).
+# Project State
 
-## Locked Decisions
+## Project Reference
 
-- **Product / Engine:** MACCS / SCI
-- **Deployment:** Self-hosted first (Docker Compose, multi-tenant schema preserved)
-- **MVP Languages:** TypeScript / JavaScript (Tree-sitter TS/TSX/JS/JSX)
-- **MVP Retrieval:** Exact file/symbol + PostgreSQL FTS (`pgvector` + configurable embeddings deferred to Phase 5)
-- **MCP Transport:** Streamable HTTP + stdio thin adapter (Cursor, Claude Code, Antigravity, VS Code)
-- **Auth & Isolation:** GitHub OAuth (users) + scoped hashed agent API keys + centralized app-layer AuthZ
-- **Git Provider:** GitHub-only MVP (GitHub App + webhooks)
-- **Stack Policy:** Latest compatible GA versions pinned in `backend/uv.lock` (Python `3.13`, FastAPI `0.170.5`, SQLAlchemy `2.0.59`, Alembic `1.20.1`, psycopg `3.3.11`)
-- **Status Model Split:** `verification_status` separate from commit-relative `freshness_status`
-- **Webhook Idempotency Gate:** 100% deterministic replay pass rate (upgraded from PRD's 95%)
-- **Checkpoints:** Include stable `task_id` and optional `working_tree_dirty` flag
+See: .planning/PROJECT.md (updated 2026-12-30)
 
-## Progress
+**Core value:** Persistent, branch- and commit-aware shared project intelligence across multiple developers and AI coding agents without stale assumptions or context loss.
+**Current focus:** Phase 4 — Sync, Invalidation & Impact (MVP Gate)
 
-- [x] Stage 0 analysis & gap/contradiction review
-- [x] Stage 0 decisions confirmed by user
-- [x] `.planning/` initialized (`PROJECT.md`, `config.json`, `REQUIREMENTS.md`, `ROADMAP.md`, `STATE.md`)
-- [x] Phase 1 — Foundation & Contracts *(see `01-VERIFICATION.md`)*
-- [x] Phase 2 — GitHub & TS/JS Indexing *(see `02-VERIFICATION.md`)*
-- [x] Phase 3 — Shared Context, Checkpoints & MCP *(see `03-VERIFICATION.md`)*
-- [ ] Phase 4 — Sync, Invalidation & Impact *(MVP Gate)*
-- [ ] Phase 5 — Context Optimization & Evals
-- [ ] Phase 6 — Visual Intelligence & Analytics
-- [ ] Phase 7 — Hardening & Production v1
+## Current Position
 
-## Next Action
+Phase: 5 (Context Optimization & Evals) — READY TO EXECUTE
+Plan: 0 of 2 in current phase
+Status: Ready to execute
+Last activity: 2026-12-30 — Phase 5 planned (2 waves, 5 tasks)
 
-Run `/gsd-discuss-phase 4` to align on incremental commit diffing, NetworkX downstream impact traversal, `pull_request` events, stale/revalidation warnings, and the Phase 4 MVP Gate E2E test.
+Progress: [░░░░░░░░░░] 0%
+
+## Accumulated Context
+
+### Decisions
+
+- **Product / Engine:** MACCS / SCI (self-hosted Docker Compose first, multi-tenant `organization_id` preserved)
+- **MVP Languages & Retrieval:** Tree-sitter TypeScript/JavaScript (`ts`, `tsx`, `js`, `jsx`, `mjs`, `cjs`) + exact file/symbol & PostgreSQL FTS (`pgvector` deferred to Phase 5)
+- **Auth & MCP:** GitHub OAuth cookie sessions + hashed `maccs_ak_` agent API keys + centralized app-layer AuthZ (`404` across tenants); thin `FastMCP` over Streamable HTTP (`/mcp`) and `stdio`
+- **Phase 4 Sync & Impact (`D-01`–`D-12`):** Snapshot SHA-256 diff + parent AST reuse (no `git` binary), same-repo `pull_request` sync (`ignored_fork_pr` guard), NetworkX 0-1 hop reverse-dependency traversal (`max_depth=3` hard / `1` body-only), 5-state `FreshnessStatus` preserving `VerificationStatus`, per-actor/per-task `ImpactAcknowledgement` (`0002_impact_acknowledgements`), Next.js freshness/impact badges, and parameterized `N`-user × `M`-agent (`(3,3)`, `(4,5)`) MVP Gate E2E suite.
+
+### Pending Todos
+
+None yet.
+
+### Blockers/Concerns
+
+- Host lacks local Docker Desktop; SQLite (`aiosqlite`) runs fast local pytest & Alembic round-trips while GitHub Actions CI runs `postgres:17-alpine`.
+
+## Session Continuity
+
+Last session: 2026-12-30 21:55
+Stopped at: Phase 4 context gathered, researched, planned (04-01, 04-02, 04-03), and verified
+Resume file: .planning/phases/04-sync-invalidation-and-impact/04-01-PLAN.md
+
+

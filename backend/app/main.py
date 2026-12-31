@@ -12,6 +12,7 @@ from app.core.config import get_settings
 from app.core.database import check_database, dispose_engine
 from app.core.logging import configure_logging, request_id_var
 from app.core.permissions import AuthorizationError
+from app.core.security_headers import install_security
 from app.core.telemetry import configure_telemetry, instrument_fastapi
 from app.integrations.mcp.server import build_streamable_http_app
 from app.schemas.common import ErrorDetail, ErrorResponse, HealthResponse
@@ -47,6 +48,7 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     instrument_fastapi(app)
+    install_security(app)
 
     @app.middleware("http")
     async def request_id_middleware(

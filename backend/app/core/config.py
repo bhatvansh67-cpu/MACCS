@@ -40,7 +40,17 @@ class Settings(BaseSettings):
     index_max_archive_bytes: int = 50 * 1024 * 1024  # 50 MB
     index_max_file_bytes: int = 1 * 1024 * 1024  # 1 MB
     index_max_files: int = 5000
+    impact_max_depth: int = 3
     worker_poll_interval_seconds: float = 2.0
+    max_json_body_bytes: int = 2 * 1024 * 1024
+    scip_max_bytes: int = 20 * 1024 * 1024
+    rate_limit_per_minute: int = 600
+
+    embedding_provider: Literal["none", "local_hash", "openai_compat"] = "local_hash"
+    embedding_model: str = "text-embedding-3-small"
+    embedding_dim: int = 128
+    embedding_api_key: str = ""
+    embedding_base_url: str = "https://api.openai.com/v1"
 
     frontend_url: str = "http://localhost:3000"
 

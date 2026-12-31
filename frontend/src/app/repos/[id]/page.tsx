@@ -2,7 +2,33 @@
 
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityResponse, Branch, ContextItem, Repository, apiFetch } from "@/lib/api";
+import SubgraphExplorer from "@/components/SubgraphExplorer";
+import {
+  ActivityResponse,
+  AnalyticsResponse,
+  Branch,
+  CheckpointHistoryItem,
+  ConflictItem,
+  ContextItem,
+  ImpactListResponse,
+  ImpactWarning,
+  Repository,
+  API_URL,
+  apiFetch,
+} from "@/lib/api";
+
+function freshnessBadgeClass(freshness: string): string {
+  switch (freshness) {
+    case "invalidated":
+      return "border-rose-700 text-rose-200";
+    case "needs_revalidation":
+      return "border-amber-700 text-amber-200";
+    case "current":
+      return "border-emerald-700 text-emerald-200";
+    default:
+      return "border-slate-700 text-slate-300";
+  }
+}
 
 export default function RepoDetailPage() {
   const params = useParams<{ id: string }>();
@@ -11,7 +37,11 @@ export default function RepoDetailPage() {
   const [repo, setRepo] = useState<Repository | null>(null);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [contexts, setContexts] = useState<ContextItem[]>([]);
+  const [impacts, setImpacts] = useState<ImpactWarning[]>([]);
   const [activity, setActivity] = useState<ActivityResponse | null>(null);
+  const [analytics, setAnalytics] = useState<AnalyticsResponse | null>(null);
+  const [conflicts, setConflicts] = useState<ConflictItem[]>([]);
+  const [history, setHistory] = useState<CheckpointHistoryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -19,15 +49,23 @@ export default function RepoDetailPage() {
   const load = useCallback(async () => {
     if (!repoId) return;
     try {
-      const [r, b, c, a] = await Promise.all([
+      const [r, b, c, imp, a, an, cf, hist] = await Promise.all([
         apiFetch<Repository>(`/api/v1/repositories/${repoId}`),
         apiFetch<Branch[]>(`/api/v1/repositories/${repoId}/branches`),
         apiFetch<{ items: ContextItem[] }>(`/api/v1/contexts?repository_id=${repoId}`),
+        apiFetch<ImpactListResponse>(`/api/v1/impact/${repoId}?unacknowledged_only=true`),
         apiFetch<ActivityResponse>(`/api/v1/repositories/${repoId}/activity`),
+        apiFetch<AnalyticsResponse>(`/api/v1/repositories/${repoId}/analytics`),
+        apiFetch<ConflictItem[]>(`/api/v1/contexts/conflicts?repository_id=${repoId}&status=open`),
+        apiFetch<CheckpointHistoryItem[]>(`/api/v1/checkpoints/history?repository_id=${repoId}`),
       ]);
+      setAnalytics(an);
+      setConflicts(cf);
+      setHistory(hist);
       setRepo(r);
       setBranches(b);
       setContexts(c.items);
+      setImpacts(imp.items);
       setActivity(a);
       setError(null);
     } catch (err) {
@@ -41,6 +79,33 @@ export default function RepoDetailPage() {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    if (!repoId || typeof EventSource === "undefined") return;
+    const es = new EventSource(
+      `${API_URL}/api/v1/subscriptions/stream?repository_id=${repoId}`,
+      { withCredentials: true }
+    );
+    const refresh = () => void load();
+    ["repository.indexed", "impact.detected", "context.conflict_created", "context.conflict_resolved"].forEach(
+      (t) => es.addEventListener(t, refresh)
+    );
+    es.onerror = () => es.close(); // graceful fallback: manual reload still works
+    return () => es.close();
+  }, [repoId, load]);
+
+  async function resolveConflict(id: string, winner: string) {
+    try {
+      await apiFetch(`/api/v1/contexts/conflicts/${id}/resolve`, {
+        method: "POST",
+        body: JSON.stringify({ winning_record_id: winner }),
+      });
+      setMessage("Conflict resolved.");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to resolve conflict");
+    }
+  }
+
   async function updateContextStatus(contextId: string, status: "verified" | "conflicted") {
     try {
       await apiFetch(`/api/v1/contexts/${contextId}/verify`, {
@@ -51,6 +116,19 @@ export default function RepoDetailPage() {
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update status");
+    }
+  }
+
+  async function acknowledgeWarning(impactId: string) {
+    try {
+      await apiFetch(`/api/v1/impact/${impactId}/acknowledge`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      setMessage("Impact warning acknowledged.");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to acknowledge warning");
     }
   }
 
@@ -108,6 +186,59 @@ export default function RepoDetailPage() {
         </p>
       )}
 
+      {analytics && (
+        <section aria-labelledby="analytics-heading" className="space-y-3">
+          <h2 id="analytics-heading" className="text-lg font-medium text-white">
+            Token &amp; Context Health
+          </h2>
+          <dl className="grid gap-3 text-sm text-slate-300 sm:grid-cols-3">
+            <div>Retrievals: {analytics.retrieval_summary.total_requests}</div>
+            <div>Cache hit rate: {Math.round(analytics.retrieval_summary.cache_hit_rate * 100)}%</div>
+            <div>Est. tokens: {analytics.retrieval_summary.total_estimated_tokens}</div>
+            <div>p95 latency: {analytics.retrieval_summary.p95_latency_ms} ms</div>
+            <div>Open conflicts: {analytics.context_health.open_conflicts}</div>
+            <div>
+              Freshness:{" "}
+              {Object.entries(analytics.context_health.by_freshness_status)
+                .filter(([, n]) => n > 0)
+                .map(([k, n]) => `${k}=${n}`)
+                .join(", ") || "—"}
+            </div>
+          </dl>
+        </section>
+      )}
+
+      <SubgraphExplorer repoId={repo.id} />
+
+      <section aria-labelledby="conflicts-heading" className="space-y-3">
+        <h2 id="conflicts-heading" className="text-lg font-medium text-white">
+          Open Conflicts ({conflicts.length})
+        </h2>
+        {conflicts.length === 0 ? (
+          <p className="text-sm text-slate-400">No open conflicts.</p>
+        ) : (
+          <ul className="space-y-2">
+            {conflicts.map((c) => (
+              <li key={c.id} className="rounded-lg border border-slate-800 bg-slate-900/50 p-3 text-xs text-slate-300">
+                <p>{c.reason}</p>
+                <div className="mt-2 flex gap-2">
+                  {[c.record_a_id, c.record_b_id].map((rid) => (
+                    <button
+                      key={rid}
+                      type="button"
+                      onClick={() => resolveConflict(c.id, rid)}
+                      className="rounded border border-emerald-700 px-2 py-1 text-emerald-300 hover:bg-emerald-950"
+                    >
+                      Resolve: keep {rid.slice(0, 8)}
+                    </button>
+                  ))}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
       <section aria-labelledby="branches-heading" className="space-y-3">
         <h2 id="branches-heading" className="text-lg font-medium text-white">
           Branches
@@ -127,6 +258,55 @@ export default function RepoDetailPage() {
                 <p className="mt-1 font-mono text-xs text-slate-400">
                   Watermark: {b.last_indexed_commit_sha?.slice(0, 10) ?? "—"}
                 </p>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section aria-labelledby="impact-heading" className="space-y-3">
+        <h2 id="impact-heading" className="text-lg font-medium text-white">
+          Impact Warnings ({impacts.length})
+        </h2>
+        {impacts.length === 0 ? (
+          <p className="text-sm text-slate-400">No unacknowledged impact warnings.</p>
+        ) : (
+          <div className="space-y-3">
+            {impacts.map((w) => (
+              <div
+                key={w.id}
+                className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-slate-800 bg-slate-900/50 p-4"
+              >
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium text-white">{w.symbol_name ?? w.file_path}</span>
+                    <span className="font-mono text-xs text-slate-400">{w.file_path}</span>
+                    <span
+                      className={`rounded border px-2 py-0.5 text-xs ${
+                        w.severity === "high"
+                          ? "border-rose-700 text-rose-200"
+                          : "border-amber-700 text-amber-200"
+                      }`}
+                    >
+                      severity: {w.severity}
+                    </span>
+                  </div>
+                  <p className="font-mono text-xs text-slate-400">
+                    Evidence: {w.evidence_path.join(" -> ")}
+                  </p>
+                  {w.impacted_task_ids.length > 0 && (
+                    <p className="text-xs text-slate-400">
+                      Tasks: {w.impacted_task_ids.join(", ")}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => acknowledgeWarning(w.id)}
+                  className="rounded border border-sky-700 px-3 py-1 text-xs text-sky-200 hover:bg-sky-950 focus:outline-none focus:ring-2 focus:ring-sky-300"
+                >
+                  Acknowledge
+                </button>
               </div>
             ))}
           </div>
@@ -154,6 +334,11 @@ export default function RepoDetailPage() {
                     </span>
                     <span className="rounded border border-slate-700 px-2 py-0.5 text-slate-200">
                       status: {ctx.verification_status}
+                    </span>
+                    <span
+                      className={`rounded border px-2 py-0.5 ${freshnessBadgeClass(ctx.freshness_status || "unknown")}`}
+                    >
+                      freshness: {ctx.freshness_status || "unknown"}
                     </span>
                   </div>
                 </div>
@@ -215,6 +400,19 @@ export default function RepoDetailPage() {
               </li>
             ))}
           </ul>
+        )}
+        {history.length > 0 && (
+          <details className="text-xs text-slate-300">
+            <summary className="cursor-pointer">Checkpoint History ({history.length})</summary>
+            <ul className="mt-2 space-y-1">
+              {history.map((h) => (
+                <li key={h.id}>
+                  {h.task_id} · {h.checkpoint_status}
+                  {h.supersedes_id ? ` · supersedes ${h.supersedes_id.slice(0, 8)}` : ""}
+                </li>
+              ))}
+            </ul>
+          </details>
         )}
       </section>
     </div>

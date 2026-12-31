@@ -74,6 +74,10 @@ def build_mcp_server(
         files: list[str] | None = None,
         symbols: list[str] | None = None,
         max_items: int = 20,
+        token_budget: int | None = None,
+        previous_package_version: str | None = None,
+        compress: bool = True,
+        use_cache: bool = True,
     ) -> dict[str, Any]:
         """Retrieve task-aware, branch-isolated context with provenance and token estimates."""
         body: dict[str, Any] = {
@@ -84,6 +88,10 @@ def build_mcp_server(
             "files": files or [],
             "symbols": symbols or [],
             "max_items": max_items,
+            "token_budget": token_budget,
+            "previous_package_version": previous_package_version,
+            "compress": compress,
+            "use_cache": use_cache,
         }
         res: dict[str, Any] = await _request("POST", "/api/v1/contexts/retrieve", json_body=body)
         return res
@@ -208,20 +216,28 @@ def build_mcp_server(
         repository_id: str,
         context_id: str,
         branch: str | None = None,
+        commit_sha: str | None = None,
     ) -> dict[str, Any]:
-        """Check baseline commit freshness of a context record against the branch watermark."""
-        rec = await _request("GET", f"/api/v1/contexts/{context_id}")
+        """Check commit-relative freshness of a context record against the branch watermark."""
+        params = {
+            k: v for k, v in {"branch": branch, "commit_sha": commit_sha}.items() if v is not None
+        }
+        rec = await _request("GET", f"/api/v1/contexts/{context_id}", params=params)
         branches = await _request("GET", f"/api/v1/repositories/{repository_id}/branches")
         target = next((b for b in branches if b["name"] == branch), None) if branch else None
-        watermark = target["last_indexed_commit_sha"] if target else None
-        freshness = (
-            "invalidated"
-            if rec.get("invalidated_by_commit")
-            else (
-                "current" if watermark and rec.get("valid_from_commit") == watermark else "unknown"
-            )
+        watermark = (
+            target["last_indexed_commit_sha"]
+            if target
+            else (branches[0]["last_indexed_commit_sha"] if branches else None)
         )
-        return {"context_id": context_id, "freshness_status": freshness, "watermark": watermark}
+        return {
+            "context_id": context_id,
+            "verification_status": rec["verification_status"],
+            "freshness_status": rec["freshness_status"],
+            "valid_from_commit": rec.get("valid_from_commit"),
+            "invalidated_by_commit": rec.get("invalidated_by_commit"),
+            "watermark": watermark,
+        }
 
     @mcp.tool()
     async def get_agent_activity(repository_id: str, limit: int = 20) -> dict[str, Any]:
@@ -232,19 +248,38 @@ def build_mcp_server(
         return res
 
     @mcp.tool()
-    async def analyze_change_impact(repository_id: str, commit_sha: str) -> dict[str, Any]:
-        """Contract stub (full NetworkX downstream traversal arrives in Phase 4)."""
-        return {
-            "repository_id": repository_id,
-            "commit_sha": commit_sha,
-            "status": "deferred_to_phase_4",
-            "impacted": [],
-        }
+    async def analyze_change_impact(
+        repository_id: str,
+        commit_sha: str | None = None,
+        branch: str | None = None,
+        task_id: str | None = None,
+        unacknowledged_only: bool = False,
+    ) -> dict[str, Any]:
+        """Query downstream impact warnings computed by the NetworkX impact graph."""
+        params: dict[str, Any] = {"unacknowledged_only": str(unacknowledged_only).lower()}
+        if commit_sha:
+            params["commit_sha"] = commit_sha
+        if branch:
+            params["branch"] = branch
+        if task_id:
+            params["task_id"] = task_id
+        res: dict[str, Any] = await _request(
+            "GET", f"/api/v1/impact/{repository_id}", params=params
+        )
+        return res
 
     @mcp.tool()
-    async def acknowledge_impact_warning(impact_id: str) -> dict[str, Any]:
-        """Contract stub (warning acknowledgement persistence arrives in Phase 4)."""
-        return {"impact_id": impact_id, "status": "deferred_to_phase_4"}
+    async def acknowledge_impact_warning(
+        impact_id: str,
+        task_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Acknowledge an impact warning for the authenticated agent (and optional task_id)."""
+        res: dict[str, Any] = await _request(
+            "POST",
+            f"/api/v1/impact/{impact_id}/acknowledge",
+            json_body={"task_id": task_id},
+        )
+        return res
 
     @mcp.resource("maccs://repos/{repo_id}/overview")
     async def repo_overview_resource(repo_id: str) -> str:
