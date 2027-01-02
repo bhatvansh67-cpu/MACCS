@@ -6,6 +6,7 @@ from app.api.v1 import (
     auth,
     checkpoints,
     contexts,
+    github,
     impact,
     organizations,
     repositories,
@@ -20,6 +21,7 @@ api_v1_router.include_router(organizations.router)
 api_v1_router.include_router(repositories.router)
 api_v1_router.include_router(agents.router)
 api_v1_router.include_router(webhooks.router)
+api_v1_router.include_router(github.router)
 api_v1_router.include_router(contexts.router)
 api_v1_router.include_router(checkpoints.router)
 api_v1_router.include_router(impact.router)

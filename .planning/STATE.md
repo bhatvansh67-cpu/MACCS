@@ -2,18 +2,18 @@
 gsd_state_version: "1.0"
 milestone: v1
 milestone_name: "MACCS / SCI v1"
-current_phase: 8
-current_phase_name: Local Dev Experience & Self-Serve Onboarding
+current_phase: 9
+current_phase_name: Zero-Friction UX & Automatic Agent Flow
 status: complete
-stopped_at: All 8 phases complete (08-01 verified)
-last_updated: "2027-01-02T15:13:00Z"
+stopped_at: All 9 phases complete (09-01 verified)
+last_updated: "2027-01-02T15:35:00Z"
 last_activity: 2027-01-02
-last_activity_desc: Phase 8 completed (dev-login, auto-seed, local:// BackgroundTasks indexing, Connect Repo & Agent Keys UI)
+last_activity_desc: Phase 9 completed (GitHub repo picker, 1-click ConnectEditorCard, MCP instructions & agent rules, OAuth discovery)
 progress:
-  total_phases: 8
-  completed_phases: 8
-  total_plans: 15
-  completed_plans: 15
+  total_phases: 9
+  completed_phases: 9
+  total_plans: 16
+  completed_plans: 16
   percent: 100
 ---
 
@@ -37,7 +37,7 @@ Progress: [██████████] 100%
 
 ## Verification Snapshot
 
-- Backend: `ruff check .` PASS, `ruff format --check .` PASS (104 files), `mypy app` PASS (78 files), `python -m pytest -q` PASS (**52 passed**)
+- Backend: `ruff check .` PASS, `ruff format --check .` PASS (106 files), `mypy app` PASS (79 files), `python -m pytest -q` PASS (**55 passed**)
 - Frontend: `npm run typecheck` PASS, `npm run build` PASS, `npm run e2e` PASS (**1 passed**, 0 serious/critical `axe-core` violations)
 - Load test (`07-LOAD.md`): `entities=3000 standard_p95_s=0.021 cached_p95_s=0.012 subgraph_max_s=0.154 pass=True`
 

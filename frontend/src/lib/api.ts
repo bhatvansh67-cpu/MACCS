@@ -41,9 +41,42 @@ export interface ContextItem {
   freshness_status: string;
   source_type: string;
   source_reference: string;
+  scope?: string;
+  supersedes_id?: string | null;
+  decision_rationale?: string | null;
   valid_from_commit: string | null;
   invalidated_by_commit?: string | null;
   created_at: string;
+}
+
+export interface AgentItem {
+  id: string;
+  organization_id: string;
+  name: string;
+  client_type: string;
+  is_active: boolean;
+}
+
+export interface AgentKeyItem {
+  id: string;
+  name: string;
+  key_prefix: string;
+  scopes: string[];
+  last_used_at: string | null;
+  revoked_at: string | null;
+}
+
+export function formatRelativeTime(iso: string | null | undefined): string {
+  if (!iso) return "never";
+  const ts = new Date(iso).getTime();
+  if (Number.isNaN(ts)) return iso;
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return "just now";
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return `${Math.floor(hrs / 24)}d ago`;
 }
 
 export interface ImpactWarning {
@@ -162,6 +195,38 @@ export class ApiError extends Error {
   }
 }
 
+export interface AgentsWithKeysResult {
+  agents: AgentItem[];
+  keysByAgent: Record<string, AgentKeyItem[]>;
+  latestUsedAt: string | null;
+  keysForbidden: boolean;
+}
+
+export async function loadAgentsWithKeys(): Promise<AgentsWithKeysResult> {
+  const agentPage = await apiFetch<{ items: AgentItem[] }>("/api/v1/agents");
+  let keysForbidden = false;
+  const entries = await Promise.all(
+    agentPage.items.map(async (ag) => {
+      try {
+        const ks = await apiFetch<AgentKeyItem[]>(`/api/v1/agents/${ag.id}/keys`);
+        return [ag.id, ks] as const;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 403) keysForbidden = true;
+        return [ag.id, [] as AgentKeyItem[]] as const;
+      }
+    })
+  );
+  const keysByAgent = Object.fromEntries(entries);
+  const latestUsedAt =
+    Object.values(keysByAgent)
+      .flat()
+      .filter((k) => !k.revoked_at && k.last_used_at)
+      .map((k) => k.last_used_at as string)
+      .sort()
+      .reverse()[0] ?? null;
+  return { agents: agentPage.items, keysByAgent, latestUsedAt, keysForbidden };
+}
+
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_URL}${path}`, {
     ...init,
@@ -180,6 +245,9 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
       // keep default message
     }
     throw new ApiError(res.status, msg);
+  }
+  if (res.status === 204 || res.headers.get("content-length") === "0") {
+    return undefined as T;
   }
   return (await res.json()) as T;
 }
