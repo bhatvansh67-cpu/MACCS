@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import StatusIcon from "@/components/StatusIcon";
 import { formatRelativeTime } from "@/lib/api";
 
 type EditorKey = "antigravity" | "cursor" | "vscode" | "claude";
@@ -131,7 +132,7 @@ export default function ConnectEditorCard({
                 : "border-amber-500/30 bg-amber-500/10 text-amber-300"
           }`}
         >
-          <span aria-hidden="true">{lastUsedAt ? "●" : "○"}</span>
+          <StatusIcon kind="dot" className={lastUsedAt ? "text-emerald-400" : keysForbidden ? "text-slate-400" : "text-amber-400"} />
           {lastUsedAt
             ? `Connected — last seen ${formatRelativeTime(lastUsedAt)}`
             : keysForbidden

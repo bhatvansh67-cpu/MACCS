@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import AuditLogPanel from "@/components/AuditLogPanel";
 import ConnectEditorCard from "@/components/ConnectEditorCard";
+import StatusIcon from "@/components/StatusIcon";
 import {
   API_URL,
   Actor,
@@ -245,15 +246,16 @@ export default function SettingsPage() {
                                   </span>
                                   {active ? (
                                     <span
-                                      className={`rounded-full border px-2 py-0.5 text-[11px] ${
+                                      className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] ${
                                         k.last_used_at
                                           ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
                                           : "border-amber-500/30 bg-amber-500/10 text-amber-300"
                                       }`}
                                     >
+                                      <StatusIcon kind="dot" />
                                       {k.last_used_at
-                                        ? `● Connected — last seen ${formatRelativeTime(k.last_used_at)}`
-                                        : "○ Waiting for first MCP ping…"}
+                                        ? `Connected — last seen ${formatRelativeTime(k.last_used_at)}`
+                                        : "Waiting for first MCP ping…"}
                                     </span>
                                   ) : (
                                     <span className="text-slate-400">revoked</span>

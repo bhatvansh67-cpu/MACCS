@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import StatusIcon from "@/components/StatusIcon";
 import SubgraphExplorer from "@/components/SubgraphExplorer";
 import {
   API_URL,
@@ -57,11 +58,17 @@ function verificationBadgeClass(status: string): string {
 }
 
 function verificationLabel(status: string): string {
-  if (status === "verified") return "✓ Verified";
-  if (status === "unverified") return "⚠ AI-unverified";
+  if (status === "verified") return "Verified";
+  if (status === "unverified") return "AI-unverified";
   if (status === "proposed") return "Proposed";
-  if (status === "conflicted") return "✕ Conflicted";
+  if (status === "conflicted") return "Conflicted";
   return status;
+}
+
+function verificationIconKind(status: string): "verified" | "warning" | "conflict" {
+  if (status === "verified") return "verified";
+  if (status === "conflicted") return "conflict";
+  return "warning";
 }
 
 export default function RepoDetailPage() {
@@ -362,7 +369,7 @@ export default function RepoDetailPage() {
                   : "border-slate-700 bg-[#0f1623] text-slate-400"
               }`}
             >
-              <span aria-hidden="true">{liveStatus === "live" ? "●" : "○"}</span>
+              <StatusIcon kind="dot" />
               {liveStatus === "live" ? "Live" : "Offline"}
             </span>
           </p>
@@ -400,7 +407,7 @@ export default function RepoDetailPage() {
               <span>{t.label}</span>
               {typeof t.count === "number" && t.count > 0 && (
                 <span
-                  className={`rounded-full px-1.5 py-0.5 text-[11px] font-medium ${
+                  className={`rounded-full px-1.5 py-0.5 text-[11px] font-medium tabular-nums ${
                     t.id === "activity"
                       ? "bg-amber-500/15 text-amber-300"
                       : "bg-slate-800 text-slate-300"
@@ -435,7 +442,10 @@ export default function RepoDetailPage() {
             }`}
           >
             {attentionCount === 0 ? (
-              <span>✓ All synced — 0 conflicts, 0 impact warnings, 0 unverified notes.</span>
+              <span className="inline-flex items-center gap-2">
+                <StatusIcon kind="verified" />
+                All synced — 0 conflicts, 0 impact warnings, 0 unverified notes.
+              </span>
             ) : (
               <span>
                 {attentionCount} item{attentionCount === 1 ? "" : "s"} need review ·{" "}
@@ -562,7 +572,8 @@ export default function RepoDetailPage() {
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="font-medium text-white">{ctx.title}</h3>
-                      <span className={`rounded-full border px-2 py-0.5 text-xs ${verificationBadgeClass(ctx.verification_status)}`}>
+                      <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${verificationBadgeClass(ctx.verification_status)}`}>
+                        <StatusIcon kind={verificationIconKind(ctx.verification_status)} />
                         {verificationLabel(ctx.verification_status)}
                       </span>
                     </div>
@@ -846,7 +857,8 @@ export default function RepoDetailPage() {
                       <span className="rounded-full border border-slate-700 bg-[#090d14] px-2 py-0.5 font-mono text-slate-300">
                         {ctx.context_type}
                       </span>
-                      <span className={`rounded-full border px-2 py-0.5 ${verificationBadgeClass(ctx.verification_status)}`}>
+                      <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 ${verificationBadgeClass(ctx.verification_status)}`}>
+                        <StatusIcon kind={verificationIconKind(ctx.verification_status)} />
                         {verificationLabel(ctx.verification_status)}
                       </span>
                       <span className={`rounded-full border px-2 py-0.5 ${freshnessBadgeClass(ctx.freshness_status || "unknown")}`}>
@@ -922,7 +934,7 @@ export default function RepoDetailPage() {
                   Tokens are estimated from retrieved payload size
                 </span>
               </div>
-              <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <dl className="grid gap-3 tabular-nums sm:grid-cols-2 lg:grid-cols-3">
                 <div className="rounded-xl border border-slate-800 bg-[#0f1623] p-4">
                   <dt className="text-xs uppercase tracking-wide text-slate-400">Retrievals</dt>
                   <dd className="mt-1 text-2xl font-semibold text-white">

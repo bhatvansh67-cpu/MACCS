@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
+import StatusIcon from "@/components/StatusIcon";
 import {
   API_URL,
   Actor,
@@ -250,7 +251,10 @@ export default function HomePage() {
           }`}
         >
           {attentionRepos.length === 0 ? (
-            <span>✓ All {repos.length} repositories indexed — open any workspace to review conflicts or impact warnings.</span>
+            <span className="inline-flex items-center gap-2">
+              <StatusIcon kind="verified" />
+              All {repos.length} repositories indexed — open any workspace to review conflicts or impact warnings.
+            </span>
           ) : (
             <>
               <span>
@@ -269,12 +273,10 @@ export default function HomePage() {
 
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#0f1623] px-4 py-3 text-xs">
         <div className="flex items-center gap-2 text-slate-300">
-          <span
-            aria-hidden="true"
+          <StatusIcon
+            kind="dot"
             className={latestPing ? "text-emerald-400" : keysForbidden ? "text-slate-400" : "text-amber-400"}
-          >
-            {latestPing ? "●" : "○"}
-          </span>
+          />
           {latestPing ? (
             <span>
               AI editor connected — last MCP ping <span className="text-white">{formatRelativeTime(latestPing)}</span>
