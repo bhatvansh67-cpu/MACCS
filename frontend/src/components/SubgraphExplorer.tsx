@@ -130,8 +130,8 @@ export default function SubgraphExplorer({ repoId }: { repoId: string }) {
       )}
       <div
         ref={container}
-        role="region"
-        aria-label="Dependency Subgraph"
+        role="img"
+        aria-label="Dependency subgraph canvas"
         className="h-96 w-full rounded-lg border border-slate-800 bg-slate-950"
       />
       {selected && (

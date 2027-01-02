@@ -192,17 +192,34 @@ export default function RepoDetailPage() {
             Token &amp; Context Health
           </h2>
           <dl className="grid gap-3 text-sm text-slate-300 sm:grid-cols-3">
-            <div>Retrievals: {analytics.retrieval_summary.total_requests}</div>
-            <div>Cache hit rate: {Math.round(analytics.retrieval_summary.cache_hit_rate * 100)}%</div>
-            <div>Est. tokens: {analytics.retrieval_summary.total_estimated_tokens}</div>
-            <div>p95 latency: {analytics.retrieval_summary.p95_latency_ms} ms</div>
-            <div>Open conflicts: {analytics.context_health.open_conflicts}</div>
-            <div>
-              Freshness:{" "}
-              {Object.entries(analytics.context_health.by_freshness_status)
-                .filter(([, n]) => n > 0)
-                .map(([k, n]) => `${k}=${n}`)
-                .join(", ") || "—"}
+            <div className="flex gap-1.5">
+              <dt className="text-slate-400">Retrievals:</dt>
+              <dd>{analytics.retrieval_summary.total_requests}</dd>
+            </div>
+            <div className="flex gap-1.5">
+              <dt className="text-slate-400">Cache hit rate:</dt>
+              <dd>{Math.round(analytics.retrieval_summary.cache_hit_rate * 100)}%</dd>
+            </div>
+            <div className="flex gap-1.5">
+              <dt className="text-slate-400">Est. tokens:</dt>
+              <dd>{analytics.retrieval_summary.total_estimated_tokens}</dd>
+            </div>
+            <div className="flex gap-1.5">
+              <dt className="text-slate-400">p95 latency:</dt>
+              <dd>{analytics.retrieval_summary.p95_latency_ms} ms</dd>
+            </div>
+            <div className="flex gap-1.5">
+              <dt className="text-slate-400">Open conflicts:</dt>
+              <dd>{analytics.context_health.open_conflicts}</dd>
+            </div>
+            <div className="flex gap-1.5">
+              <dt className="text-slate-400">Freshness:</dt>
+              <dd>
+                {Object.entries(analytics.context_health.by_freshness_status)
+                  .filter(([, n]) => n > 0)
+                  .map(([k, n]) => `${k}=${n}`)
+                  .join(", ") || "—"}
+              </dd>
             </div>
           </dl>
         </section>
