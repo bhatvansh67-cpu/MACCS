@@ -450,6 +450,24 @@
         "title": "ApiKeyResponse",
         "type": "object"
       },
+      "AuthProvidersResponse": {
+        "properties": {
+          "dev_login_enabled": {
+            "title": "Dev Login Enabled",
+            "type": "boolean"
+          },
+          "github_oauth_enabled": {
+            "title": "Github Oauth Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "github_oauth_enabled",
+          "dev_login_enabled"
+        ],
+        "title": "AuthProvidersResponse",
+        "type": "object"
+      },
       "BranchResponse": {
         "properties": {
           "id": {
@@ -3474,6 +3492,27 @@
         ]
       }
     },
+    "/api/v1/auth/dev-login": {
+      "post": {
+        "operationId": "dev_login_api_v1_auth_dev_login_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActorResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Dev Login",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/v1/auth/github": {
       "get": {
         "operationId": "github_oauth_start_api_v1_auth_github_get",
@@ -3581,6 +3620,27 @@
           }
         },
         "summary": "Get Me",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/providers": {
+      "get": {
+        "operationId": "get_auth_providers_api_v1_auth_providers_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthProvidersResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Auth Providers",
         "tags": [
           "auth"
         ]

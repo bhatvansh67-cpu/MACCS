@@ -25,3 +25,8 @@ class ActorResponse(BaseModel):
 
 class LogoutResponse(BaseModel):
     logged_out: bool = True
+
+
+class AuthProvidersResponse(BaseModel):
+    github_oauth_enabled: bool
+    dev_login_enabled: bool

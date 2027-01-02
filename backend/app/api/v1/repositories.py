@@ -3,11 +3,12 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, status
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_actor, record_audit
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.permissions import ActorContext, require_org_admin, require_repo_access
 from app.domain.context.service import visible_scope_clause
@@ -35,6 +36,7 @@ from app.models.ops import IndexingJob, RetrievalEvent
 from app.schemas.common import Page
 from app.schemas.indexing import BranchResponse, IndexingJobResponse, IndexRequest
 from app.schemas.repositories import RepositoryCreate, RepositoryResponse
+from app.workers.main import run_job_by_id
 
 router = APIRouter(prefix="/repositories", tags=["repositories"])
 
@@ -186,6 +188,7 @@ async def revoke_repository(
 )
 async def trigger_repository_index(
     repository_id: UUID,
+    background_tasks: BackgroundTasks,
     payload: IndexRequest | None = None,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     actor: ActorContext = Depends(get_current_actor),  # noqa: B008
@@ -229,6 +232,12 @@ async def trigger_repository_index(
         )
     await db.commit()
     await db.refresh(job)
+    if (
+        get_settings().env == "development"
+        and repo.clone_url
+        and repo.clone_url.startswith("local://")
+    ):
+        background_tasks.add_task(run_job_by_id, job.id)
     return IndexingJobResponse.model_validate(job)
 
 
