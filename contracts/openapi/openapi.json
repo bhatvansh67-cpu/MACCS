@@ -3522,9 +3522,7 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ActorResponse"
-                }
+                "schema": {}
               }
             },
             "description": "Successful Response"

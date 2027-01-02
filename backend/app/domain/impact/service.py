@@ -414,6 +414,9 @@ async def evaluate_context_freshness_batch(
         if rec.id in superseded_ids:
             result[rec.id] = FreshnessStatus.HISTORICAL
             continue
+        if rec.invalidated_by_commit:
+            result[rec.id] = FreshnessStatus.INVALIDATED
+            continue
         linked = links_by_rec.get(rec.id, [])
         if not effective_commit or not commit_indexed or not linked:
             result[rec.id] = FreshnessStatus.UNKNOWN

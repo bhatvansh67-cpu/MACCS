@@ -107,11 +107,10 @@ async def github_oauth_start() -> RedirectResponse:
 @router.get("/github/callback")
 async def github_oauth_callback(
     request: Request,
-    response: Response,
     code: str = Query(min_length=1),
     state: str = Query(min_length=1),
     db: AsyncSession = Depends(get_db),  # noqa: B008
-) -> ActorResponse:
+) -> RedirectResponse:
     settings = get_settings()
     if not settings.github_client_id or not settings.github_client_secret:
         raise HTTPException(
@@ -178,7 +177,8 @@ async def github_oauth_callback(
     )
     await db.commit()
 
-    response.set_cookie(
+    redirect = RedirectResponse(url=settings.frontend_url, status_code=status.HTTP_302_FOUND)
+    redirect.set_cookie(
         key=settings.session_cookie_name,
         value=raw_session,
         httponly=True,
@@ -187,25 +187,7 @@ async def github_oauth_callback(
         max_age=settings.session_ttl_seconds,
         path="/",
     )
-
-    memberships = (
-        await db.execute(
-            select(Organization, OrganizationMember.role)
-            .join(OrganizationMember, OrganizationMember.organization_id == Organization.id)
-            .where(OrganizationMember.user_id == user.id, Organization.deleted_at.is_(None))
-        )
-    ).all()
-    return ActorResponse(
-        kind="user",
-        user_id=user.id,
-        username=user.username,
-        display_name=user.display_name,
-        avatar_url=user.avatar_url,
-        organizations=[
-            OrgMembershipSummary(organization_id=org.id, name=org.name, slug=org.slug, role=role)
-            for org, role in memberships
-        ],
-    )
+    return redirect
 
 
 @router.post("/logout", response_model=LogoutResponse)

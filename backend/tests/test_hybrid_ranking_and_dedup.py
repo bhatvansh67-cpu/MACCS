@@ -1,6 +1,7 @@
 """Wave 1 tests: configurable embeddings, hybrid cosine+FTS ranking, state-safe dedup."""
 
-from app.core.config import get_settings
+import pytest
+from app.core.config import Settings, get_settings
 from app.core.permissions import ActorContext
 from app.domain.context.service import create_context_record, retrieve_context_package
 from app.intelligence.embeddings import cosine_similarity, embed_texts
@@ -31,6 +32,15 @@ async def test_local_hash_embeddings_and_cosine_similarity() -> None:
     )
     assert len(v1) == settings.embedding_dim
     assert cosine_similarity(v1, v2) > cosine_similarity(v1, v3)
+
+
+async def test_openai_compat_without_api_key_raises() -> None:
+    bad_settings = Settings(
+        embedding_provider="openai_compat",
+        embedding_api_key="",
+    )
+    with pytest.raises(ValueError, match="EMBEDDING_API_KEY is required"):
+        await embed_texts(["auth session token"], bad_settings)
 
 
 def test_weighted_ranking_and_state_preserving_dedup() -> None:

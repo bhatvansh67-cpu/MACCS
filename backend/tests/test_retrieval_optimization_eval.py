@@ -70,27 +70,57 @@ async def test_eval_token_reduction_delta_cache_and_latency(db_session: AsyncSes
     await db_session.commit()
     actor = ActorContext(kind="user", user_id=user.id, org_roles={org.id: MemberRole.OWNER})
 
-    noisy_body = (
-        "<!-- auto-generated comment -->\n"
-        "```\n"
-        "export interface SessionUser { id: string; role: string; }\n\n\n\n"
-        "Path:   src/auth/service.ts   Commit:   deadbeef1234\n"
-        "Blocker:   verify multi-tenant org isolation.\n"
-        "```\n"
-    )
-    # Seed 1 primary + 3 duplicates (dedup + compression should yield >=30% token reduction).
-    for _ in range(4):
+    # Seed 3 distinct, non-duplicate records with realistic formatting noise (PRD §11 baseline).
+    records = [
+        (
+            "SessionUser contract",
+            "<!-- auto-generated comment -->\n"
+            "```\n"
+            "export interface SessionUser { id: string; role: string; }\n\n\n\n"
+            "Path:   src/auth/service.ts   Commit:   deadbeef1234\n"
+            "Blocker:   verify multi-tenant org isolation.\n"
+            "```\n",
+            "rfc-99",
+            "SessionUser { id: string; role: string; }",
+            "deadbeef1234",
+        ),
+        (
+            "Auth token verification",
+            "<!-- generated from AST scan -->\n"
+            "```\n"
+            "export function verifyToken(token: string): boolean\n\n\n\n"
+            "Path:   src/auth/jwt.ts   Commit:   cafe9876babe\n"
+            "Blocker:   key rotation window requires overlap test.\n"
+            "```\n",
+            "rfc-100",
+            "verifyToken(token: string): boolean",
+            "cafe9876babe",
+        ),
+        (
+            "AuthSession middleware",
+            "<!-- synced from code review notes -->\n"
+            "```\n"
+            "export async function requireSession(req: Request): Promise<SessionUser>\n\n\n\n"
+            "Path:   src/middleware/session.ts   Commit:   face11223344\n"
+            "Blocker:   confirm cookie SameSite=Lax on redirect.\n"
+            "```\n",
+            "rfc-101",
+            "requireSession(req: Request): Promise<SessionUser>",
+            "face11223344",
+        ),
+    ]
+    for title, body, ref, _sig, _sha in records:
         await create_context_record(
             db_session,
             actor=actor,
             repository=repo,
             branch_name="main",
             context_type=ContextType.ARCHITECTURE_DECISION,
-            title="SessionUser contract",
-            content=noisy_body,
+            title=title,
+            content=body,
             structured_payload={},
             source_type=SourceType.DEVELOPER,
-            source_reference="rfc-99",
+            source_reference=ref,
             requested_status=VerificationStatus.VERIFIED,
         )
 
@@ -101,7 +131,7 @@ async def test_eval_token_reduction_delta_cache_and_latency(db_session: AsyncSes
         repository=repo,
         branch_name="main",
         commit_sha=None,
-        task="SessionUser contract",
+        task="auth session token SessionUser",
         files=[],
         symbols=[],
         compress=True,
@@ -110,13 +140,19 @@ async def test_eval_token_reduction_delta_cache_and_latency(db_session: AsyncSes
     uncached_ms = (time.perf_counter() - t0) * 1000
     assert uncached_ms < 2000  # NFR-007
 
+    # All 3 distinct records returned — no fake duplicate inflation.
+    assert len(first["items"]) == 3
     meta = first["token_metadata"]
     assert meta["cache_hit"] is False
     assert meta["baseline_tokens"] > 0
     reduction = meta["savings"] / meta["baseline_tokens"]
-    assert reduction >= 0.30, f"expected >=30% token reduction, got {reduction:.2%}"
-    assert "SessionUser { id: string; role: string; }" in first["items"][0]["content"]
-    assert "deadbeef1234" in first["items"][0]["content"]
+    assert reduction >= 0.15, f"expected >=15% compression-only savings, got {reduction:.2%}"
+
+    # Quality guardrail: 100% of critical signatures and commit SHAs survive compression.
+    combined = "\n".join(item["content"] for item in first["items"])
+    for _title, _body, _ref, sig, sha in records:
+        assert sig in combined
+        assert sha in combined
 
     # Cache hit check (< 500 ms NFR-007).
     t1 = time.perf_counter()
@@ -126,7 +162,7 @@ async def test_eval_token_reduction_delta_cache_and_latency(db_session: AsyncSes
         repository=repo,
         branch_name="main",
         commit_sha=None,
-        task="SessionUser contract",
+        task="auth session token SessionUser",
         files=[],
         symbols=[],
         compress=True,
@@ -144,7 +180,7 @@ async def test_eval_token_reduction_delta_cache_and_latency(db_session: AsyncSes
         repository=repo,
         branch_name="main",
         commit_sha=None,
-        task="SessionUser contract",
+        task="auth session token SessionUser",
         files=[],
         symbols=[],
         previous_package_version=first["package_version"],
@@ -153,4 +189,4 @@ async def test_eval_token_reduction_delta_cache_and_latency(db_session: AsyncSes
     )
     assert delta_res["delta"] is not None
     assert delta_res["delta"]["changed"] is False
-    assert delta_res["delta"]["unchanged_ids"] == [first["items"][0]["id"]]
+    assert sorted(delta_res["delta"]["unchanged_ids"]) == sorted(i["id"] for i in first["items"])

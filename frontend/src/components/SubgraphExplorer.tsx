@@ -12,9 +12,11 @@ export default function SubgraphExplorer({ repoId }: { repoId: string }) {
   const [depth, setDepth] = useState(1);
   const [focus, setFocus] = useState<string | null>(null);
   const [selected, setSelected] = useState<SubgraphNode | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    setLoading(true);
     const q = new URLSearchParams({ depth: String(depth), max_nodes: "300" });
     if (entityType) q.set("entity_type", entityType);
     if (onlyChanged) q.set("only_changed", "true");
@@ -24,6 +26,8 @@ export default function SubgraphExplorer({ repoId }: { repoId: string }) {
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load subgraph");
+    } finally {
+      setLoading(false);
     }
   }, [repoId, entityType, onlyChanged, depth, focus]);
 
@@ -112,7 +116,11 @@ export default function SubgraphExplorer({ repoId }: { repoId: string }) {
           Only changed
         </label>
         {focus && (
-          <button type="button" onClick={() => setFocus(null)} className="rounded border border-slate-700 px-2 py-1">
+          <button
+            type="button"
+            onClick={() => setFocus(null)}
+            className="rounded border border-slate-700 px-2 py-1 hover:border-slate-500 hover:text-white focus:outline-none focus:ring-2 focus:ring-sky-400"
+          >
             Clear focus
           </button>
         )}
@@ -128,12 +136,24 @@ export default function SubgraphExplorer({ repoId }: { repoId: string }) {
           {graph.truncated ? " (truncated — narrow filters or focus a node)" : ""}. Dashed edges = re-exports.
         </p>
       )}
-      <div
-        ref={container}
-        role="img"
-        aria-label="Dependency subgraph canvas"
-        className="h-96 w-full rounded-lg border border-slate-800 bg-slate-950"
-      />
+      <div className="relative h-96 w-full rounded-lg border border-slate-800 bg-slate-950">
+        <div
+          ref={container}
+          role="img"
+          aria-label="Dependency subgraph canvas"
+          className="h-full w-full"
+        />
+        {loading && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/60 text-xs text-slate-300">
+            Loading graph...
+          </div>
+        )}
+        {!loading && graph && graph.nodes.length === 0 && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-slate-400">
+            No indexed nodes match the current filters.
+          </div>
+        )}
+      </div>
       {selected && (
         <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-3 text-xs text-slate-300">
           <p className="font-mono text-white">{selected.id}</p>
@@ -144,7 +164,7 @@ export default function SubgraphExplorer({ repoId }: { repoId: string }) {
           <button
             type="button"
             onClick={() => setFocus(selected.id)}
-            className="mt-2 rounded border border-sky-700 px-2 py-1 text-sky-200"
+            className="mt-2 rounded border border-sky-700 px-2 py-1 text-sky-200 hover:bg-sky-950 focus:outline-none focus:ring-2 focus:ring-sky-400"
           >
             Expand neighborhood
           </button>

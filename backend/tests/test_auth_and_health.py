@@ -59,12 +59,13 @@ async def test_github_oauth_callback_provisions_user_org_cookie_and_logout_revok
         ),
         patch("app.api.v1.auth._fetch_github_profile", new=AsyncMock(return_value=mock_profile)),
     ):
-        resp = await client.get(f"/api/v1/auth/github/callback?code=valid-code&state={state}")
+        resp = await client.get(
+            f"/api/v1/auth/github/callback?code=valid-code&state={state}",
+            follow_redirects=False,
+        )
 
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["username"] == "octo-dev"
-    assert len(body["organizations"]) == 1
+    assert resp.status_code == 302
+    assert resp.headers["location"] == get_settings().frontend_url
     assert get_settings().session_cookie_name in resp.cookies
 
     # DB contains user & org, never plaintext GitHub token.
@@ -80,6 +81,7 @@ async def test_github_oauth_callback_provisions_user_org_cookie_and_logout_revok
     me = await client.get("/api/v1/auth/me")
     assert me.status_code == 200
     assert me.json()["username"] == "octo-dev"
+    assert len(me.json()["organizations"]) == 1
 
     # Logout revokes DB session
     out = await client.post("/api/v1/auth/logout")

@@ -71,6 +71,11 @@ class Settings(BaseSettings):
                 )
             if not self.cookie_secure:
                 raise ValueError("COOKIE_SECURE must be true when ENV=production")
+            if self.embedding_provider == "openai_compat" and not self.embedding_api_key:
+                raise ValueError(
+                    "EMBEDDING_API_KEY is required when ENV=production and "
+                    "EMBEDDING_PROVIDER=openai_compat"
+                )
         return self
 
 

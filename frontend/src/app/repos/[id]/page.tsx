@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import SubgraphExplorer from "@/components/SubgraphExplorer";
@@ -45,34 +46,46 @@ export default function RepoDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [liveStatus, setLiveStatus] = useState<"connecting" | "live" | "offline">("connecting");
 
   const load = useCallback(async () => {
     if (!repoId) return;
     try {
-      const [r, b, c, imp, a, an, cf, hist] = await Promise.all([
-        apiFetch<Repository>(`/api/v1/repositories/${repoId}`),
-        apiFetch<Branch[]>(`/api/v1/repositories/${repoId}/branches`),
-        apiFetch<{ items: ContextItem[] }>(`/api/v1/contexts?repository_id=${repoId}`),
-        apiFetch<ImpactListResponse>(`/api/v1/impact/${repoId}?unacknowledged_only=true`),
-        apiFetch<ActivityResponse>(`/api/v1/repositories/${repoId}/activity`),
-        apiFetch<AnalyticsResponse>(`/api/v1/repositories/${repoId}/analytics`),
-        apiFetch<ConflictItem[]>(`/api/v1/contexts/conflicts?repository_id=${repoId}&status=open`),
-        apiFetch<CheckpointHistoryItem[]>(`/api/v1/checkpoints/history?repository_id=${repoId}`),
-      ]);
-      setAnalytics(an);
-      setConflicts(cf);
-      setHistory(hist);
+      const r = await apiFetch<Repository>(`/api/v1/repositories/${repoId}`);
       setRepo(r);
-      setBranches(b);
-      setContexts(c.items);
-      setImpacts(imp.items);
-      setActivity(a);
-      setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load repository");
-    } finally {
       setLoading(false);
+      return;
     }
+
+    const [b, c, imp, a, an, cf, hist] = await Promise.allSettled([
+      apiFetch<Branch[]>(`/api/v1/repositories/${repoId}/branches`),
+      apiFetch<{ items: ContextItem[] }>(`/api/v1/contexts?repository_id=${repoId}`),
+      apiFetch<ImpactListResponse>(`/api/v1/impact/${repoId}?unacknowledged_only=true`),
+      apiFetch<ActivityResponse>(`/api/v1/repositories/${repoId}/activity`),
+      apiFetch<AnalyticsResponse>(`/api/v1/repositories/${repoId}/analytics`),
+      apiFetch<ConflictItem[]>(`/api/v1/contexts/conflicts?repository_id=${repoId}&status=open`),
+      apiFetch<CheckpointHistoryItem[]>(`/api/v1/checkpoints/history?repository_id=${repoId}`),
+    ]);
+    const warnings: string[] = [];
+    if (b.status === "fulfilled") setBranches(b.value);
+    else warnings.push("branches");
+    if (c.status === "fulfilled") setContexts(c.value.items);
+    else warnings.push("contexts");
+    if (imp.status === "fulfilled") setImpacts(imp.value.items);
+    else warnings.push("impact warnings");
+    if (a.status === "fulfilled") setActivity(a.value);
+    else warnings.push("activity");
+    if (an.status === "fulfilled") setAnalytics(an.value);
+    else warnings.push("analytics");
+    if (cf.status === "fulfilled") setConflicts(cf.value);
+    else warnings.push("conflicts");
+    if (hist.status === "fulfilled") setHistory(hist.value);
+    else warnings.push("checkpoint history");
+
+    setError(warnings.length > 0 ? `Some sections failed to load: ${warnings.join(", ")}.` : null);
+    setLoading(false);
   }, [repoId]);
 
   useEffect(() => {
@@ -80,16 +93,23 @@ export default function RepoDetailPage() {
   }, [load]);
 
   useEffect(() => {
-    if (!repoId || typeof EventSource === "undefined") return;
+    if (!repoId || typeof EventSource === "undefined") {
+      setLiveStatus("offline");
+      return;
+    }
     const es = new EventSource(
       `${API_URL}/api/v1/subscriptions/stream?repository_id=${repoId}`,
       { withCredentials: true }
     );
     const refresh = () => void load();
+    es.onopen = () => setLiveStatus("live");
     ["repository.indexed", "impact.detected", "context.conflict_created", "context.conflict_resolved"].forEach(
       (t) => es.addEventListener(t, refresh)
     );
-    es.onerror = () => es.close(); // graceful fallback: manual reload still works
+    es.onerror = () => {
+      setLiveStatus("offline");
+      es.close();
+    };
     return () => es.close();
   }, [repoId, load]);
 
@@ -160,10 +180,30 @@ export default function RepoDetailPage() {
     <div className="space-y-8">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
+          <Link
+            href="/"
+            className="mb-1 inline-block text-xs text-slate-400 hover:text-white focus:outline-none focus:underline"
+          >
+            &larr; Repositories
+          </Link>
           <h1 className="text-2xl font-semibold text-white">{repo.full_name}</h1>
-          <p className="text-sm text-slate-400">
-            Status: <span className="text-slate-200">{repo.index_status}</span> · Branch:{" "}
-            <span className="text-slate-200">{repo.default_branch}</span>
+          <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-slate-400">
+            <span>
+              Status: <span className="text-slate-200">{repo.index_status}</span>
+            </span>
+            <span>·</span>
+            <span>
+              Branch: <span className="font-mono text-slate-200">{repo.default_branch}</span>
+            </span>
+            <span
+              className={`rounded border px-2 py-0.5 text-xs ${
+                liveStatus === "live"
+                  ? "border-emerald-700 text-emerald-300"
+                  : "border-slate-700 text-slate-400"
+              }`}
+            >
+              {liveStatus === "live" ? "Live updates" : "Offline"}
+            </span>
           </p>
         </div>
         <button
@@ -191,30 +231,40 @@ export default function RepoDetailPage() {
           <h2 id="analytics-heading" className="text-lg font-medium text-white">
             Token &amp; Context Health
           </h2>
-          <dl className="grid gap-3 text-sm text-slate-300 sm:grid-cols-3">
-            <div className="flex gap-1.5">
-              <dt className="text-slate-400">Retrievals:</dt>
-              <dd>{analytics.retrieval_summary.total_requests}</dd>
+          <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-3">
+              <dt className="text-xs uppercase tracking-wide text-slate-400">Retrievals</dt>
+              <dd className="mt-1 text-lg font-semibold text-white">
+                {analytics.retrieval_summary.total_requests}
+              </dd>
             </div>
-            <div className="flex gap-1.5">
-              <dt className="text-slate-400">Cache hit rate:</dt>
-              <dd>{Math.round(analytics.retrieval_summary.cache_hit_rate * 100)}%</dd>
+            <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-3">
+              <dt className="text-xs uppercase tracking-wide text-slate-400">Cache hit rate</dt>
+              <dd className="mt-1 text-lg font-semibold text-white">
+                {Math.round(analytics.retrieval_summary.cache_hit_rate * 100)}%
+              </dd>
             </div>
-            <div className="flex gap-1.5">
-              <dt className="text-slate-400">Est. tokens:</dt>
-              <dd>{analytics.retrieval_summary.total_estimated_tokens}</dd>
+            <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-3">
+              <dt className="text-xs uppercase tracking-wide text-slate-400">Est. tokens</dt>
+              <dd className="mt-1 text-lg font-semibold text-white">
+                {analytics.retrieval_summary.total_estimated_tokens}
+              </dd>
             </div>
-            <div className="flex gap-1.5">
-              <dt className="text-slate-400">p95 latency:</dt>
-              <dd>{analytics.retrieval_summary.p95_latency_ms} ms</dd>
+            <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-3">
+              <dt className="text-xs uppercase tracking-wide text-slate-400">p95 latency</dt>
+              <dd className="mt-1 text-lg font-semibold text-white">
+                {analytics.retrieval_summary.p95_latency_ms} ms
+              </dd>
             </div>
-            <div className="flex gap-1.5">
-              <dt className="text-slate-400">Open conflicts:</dt>
-              <dd>{analytics.context_health.open_conflicts}</dd>
+            <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-3">
+              <dt className="text-xs uppercase tracking-wide text-slate-400">Open conflicts</dt>
+              <dd className="mt-1 text-lg font-semibold text-white">
+                {analytics.context_health.open_conflicts}
+              </dd>
             </div>
-            <div className="flex gap-1.5">
-              <dt className="text-slate-400">Freshness:</dt>
-              <dd>
+            <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-3">
+              <dt className="text-xs uppercase tracking-wide text-slate-400">Freshness</dt>
+              <dd className="mt-1 text-sm font-medium text-slate-200">
                 {Object.entries(analytics.context_health.by_freshness_status)
                   .filter(([, n]) => n > 0)
                   .map(([k, n]) => `${k}=${n}`)
@@ -244,7 +294,7 @@ export default function RepoDetailPage() {
                       key={rid}
                       type="button"
                       onClick={() => resolveConflict(c.id, rid)}
-                      className="rounded border border-emerald-700 px-2 py-1 text-emerald-300 hover:bg-emerald-950"
+                      className="rounded border border-emerald-700 px-2 py-1 text-emerald-300 hover:bg-emerald-950 focus:outline-none focus:ring-2 focus:ring-emerald-400"
                     >
                       Resolve: keep {rid.slice(0, 8)}
                     </button>
@@ -368,14 +418,14 @@ export default function RepoDetailPage() {
                     <button
                       type="button"
                       onClick={() => updateContextStatus(ctx.id, "verified")}
-                      className="rounded border border-emerald-700 px-2.5 py-1 text-emerald-300 hover:bg-emerald-950"
+                      className="rounded border border-emerald-700 px-2.5 py-1 text-emerald-300 hover:bg-emerald-950 focus:outline-none focus:ring-2 focus:ring-emerald-400"
                     >
                       Verify
                     </button>
                     <button
                       type="button"
                       onClick={() => updateContextStatus(ctx.id, "conflicted")}
-                      className="rounded border border-amber-700 px-2.5 py-1 text-amber-300 hover:bg-amber-950"
+                      className="rounded border border-amber-700 px-2.5 py-1 text-amber-300 hover:bg-amber-950 focus:outline-none focus:ring-2 focus:ring-amber-400"
                     >
                       Dispute
                     </button>

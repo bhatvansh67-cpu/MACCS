@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import NavBar from "@/components/NavBar";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -19,11 +20,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             >
               MACCS <span className="font-normal text-slate-400">/ SCI</span>
             </Link>
-            <nav aria-label="Primary" className="flex items-center gap-4 text-sm text-slate-300">
-              <Link href="/" className="hover:text-white focus:outline-none focus:underline">
-                Repositories
-              </Link>
-            </nav>
+            <NavBar />
           </div>
         </header>
         <main className="mx-auto max-w-6xl px-6 py-8">{children}</main>

@@ -73,7 +73,7 @@ export default function HomePage() {
             setActor(null);
             setRepos([]);
           }}
-          className="rounded-md border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:border-slate-500 hover:text-white"
+          className="rounded-md border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:border-slate-500 hover:text-white focus:outline-none focus:ring-2 focus:ring-sky-400"
         >
           Sign out
         </button>

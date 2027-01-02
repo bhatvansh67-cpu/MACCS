@@ -47,10 +47,12 @@ async def embed_texts(texts: Sequence[str], settings: Settings) -> list[list[flo
     if settings.embedding_provider == "local_hash":
         return [_local_hash_embed(t, settings.embedding_dim) for t in texts]
 
-    # openai_compat via already-installed httpx.
+    # openai_compat via already-installed httpx — never silently fall back to hash vectors.
     if not settings.embedding_api_key:
-        # ponytail: graceful fallback when api_key unset; raise hard in strict prod mode if needed.
-        return [_local_hash_embed(t, settings.embedding_dim) for t in texts]
+        raise ValueError(
+            "EMBEDDING_API_KEY is required when EMBEDDING_PROVIDER=openai_compat "
+            "(use EMBEDDING_PROVIDER=local_hash for offline deterministic vectors)"
+        )
     url = f"{settings.embedding_base_url.rstrip('/')}/embeddings"
     async with httpx.AsyncClient(timeout=15.0) as client:
         resp = await client.post(
