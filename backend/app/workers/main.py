@@ -3,24 +3,51 @@ import logging
 import signal
 import time
 from collections.abc import Awaitable, Callable
+from pathlib import Path
+from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.database import check_database, dispose_engine, get_session_factory
 from app.core.logging import configure_logging
 from app.domain.indexing.queue import claim_next_job, mark_job_failed, mark_job_succeeded
 from app.domain.indexing.service import index_repository_snapshot
 from app.domain.retention.service import sweep_all
 from app.integrations.github.client import GitHubAppClient, GitHubClientError, load_private_key
-from app.intelligence.snapshot import SnapshotSafetyError, load_tarball_snapshot
+from app.intelligence.snapshot import (
+    SnapshotBundle,
+    SnapshotSafetyError,
+    load_directory_snapshot,
+    load_tarball_snapshot,
+)
+from app.models.enums import JobStatus
 from app.models.identity import Repository, RepositoryInstallation
 from app.models.ops import IndexingJob
 
 logger = logging.getLogger(__name__)
 
 JobHandler = Callable[[AsyncSession, IndexingJob], Awaitable[None]]
+
+
+def _resolve_local_repo_dir(clone_url: str, settings: Settings) -> Path:
+    if settings.env != "development":
+        raise GitHubClientError(
+            "local:// repositories are only allowed when ENV=development", retryable=False
+        )
+    raw = clone_url.removeprefix("local://").strip()
+    if len(raw) >= 3 and raw[0] == "/" and raw[2] == ":":
+        raw = raw[1:]  # normalize local:///C:/path on Windows
+    candidate = Path(raw)
+    if ".." in candidate.parts:
+        raise SnapshotSafetyError("Path traversal forbidden in local:// URL")
+    resolved = candidate.resolve()
+    if not resolved.is_dir():
+        raise GitHubClientError(
+            f"Local repository directory not found: {resolved}", retryable=False
+        )
+    return resolved
 
 
 async def default_indexing_handler(db: AsyncSession, job: IndexingJob) -> None:
@@ -30,39 +57,51 @@ async def default_indexing_handler(db: AsyncSession, job: IndexingJob) -> None:
     ).scalar_one_or_none()
     if repo is None or repo.deleted_at is not None:
         raise GitHubClientError("Repository no longer exists", retryable=False)
-    if repo.installation_id is None:
-        raise GitHubClientError("Repository has no GitHub App installation", retryable=False)
 
-    install = (
-        await db.execute(
-            select(RepositoryInstallation).where(
-                RepositoryInstallation.id == repo.installation_id,
-                RepositoryInstallation.revoked_at.is_(None),
-            )
+    bundle: SnapshotBundle
+    if repo.clone_url and repo.clone_url.startswith("local://"):
+        local_dir = _resolve_local_repo_dir(repo.clone_url, settings)
+        bundle = load_directory_snapshot(
+            local_dir,
+            max_file_bytes=settings.index_max_file_bytes,
+            max_files=settings.index_max_files,
         )
-    ).scalar_one_or_none()
-    if install is None:
-        raise GitHubClientError("GitHub installation is missing or revoked", retryable=False)
+    else:
+        if repo.installation_id is None:
+            raise GitHubClientError("Repository has no GitHub App installation", retryable=False)
 
-    pem = load_private_key(settings.github_app_private_key, settings.github_app_private_key_path)
-    client = GitHubAppClient(
-        app_id=settings.github_app_id,
-        private_key_pem=pem,
-        api_base_url=settings.github_api_base_url,
-    )
-    tarball = await client.download_tarball(
-        installation_id=install.provider_installation_id,
-        owner=repo.owner,
-        repo=repo.name,
-        ref=job.commit_sha,
-        max_bytes=settings.index_max_archive_bytes,
-    )
-    bundle = load_tarball_snapshot(
-        tarball,
-        max_archive_bytes=settings.index_max_archive_bytes,
-        max_file_bytes=settings.index_max_file_bytes,
-        max_files=settings.index_max_files,
-    )
+        install = (
+            await db.execute(
+                select(RepositoryInstallation).where(
+                    RepositoryInstallation.id == repo.installation_id,
+                    RepositoryInstallation.revoked_at.is_(None),
+                )
+            )
+        ).scalar_one_or_none()
+        if install is None:
+            raise GitHubClientError("GitHub installation is missing or revoked", retryable=False)
+
+        pem = load_private_key(
+            settings.github_app_private_key, settings.github_app_private_key_path
+        )
+        client = GitHubAppClient(
+            app_id=settings.github_app_id,
+            private_key_pem=pem,
+            api_base_url=settings.github_api_base_url,
+        )
+        tarball = await client.download_tarball(
+            installation_id=install.provider_installation_id,
+            owner=repo.owner,
+            repo=repo.name,
+            ref=job.commit_sha,
+            max_bytes=settings.index_max_archive_bytes,
+        )
+        bundle = load_tarball_snapshot(
+            tarball,
+            max_archive_bytes=settings.index_max_archive_bytes,
+            max_file_bytes=settings.index_max_file_bytes,
+            max_files=settings.index_max_files,
+        )
     payload = job.payload_json or {}
     raw_parents = payload.get("parent_shas")
     parent_shas: list[str] = (
@@ -87,13 +126,10 @@ async def default_indexing_handler(db: AsyncSession, job: IndexingJob) -> None:
     )
 
 
-async def process_one_job(db: AsyncSession, handler: JobHandler = default_indexing_handler) -> bool:
-    """Claim and run a single indexing job. Returns True if a job was processed."""
-    job = await claim_next_job(db)
-    if job is None:
-        return False
+async def _execute_claimed_job(
+    db: AsyncSession, job: IndexingJob, handler: JobHandler = default_indexing_handler
+) -> None:
     job_id = job.id
-
     try:
         await handler(db, job)
     except SnapshotSafetyError as exc:
@@ -123,7 +159,31 @@ async def process_one_job(db: AsyncSession, handler: JobHandler = default_indexi
         )
     else:
         await mark_job_succeeded(db, job_id)
+
+
+async def process_one_job(db: AsyncSession, handler: JobHandler = default_indexing_handler) -> bool:
+    """Claim and run a single indexing job. Returns True if a job was processed."""
+    job = await claim_next_job(db)
+    if job is None:
+        return False
+    await _execute_claimed_job(db, job, handler=handler)
     return True
+
+
+async def run_job_by_id(job_id: UUID) -> None:
+    """Run one pending job by ID (used by dev local:// BackgroundTasks)."""
+    factory = get_session_factory()
+    async with factory() as session:
+        job = (
+            await session.execute(select(IndexingJob).where(IndexingJob.id == job_id))
+        ).scalar_one_or_none()
+        if job is None or job.status != JobStatus.PENDING:
+            return
+        job.status = JobStatus.RUNNING
+        job.attempts += 1
+        await session.commit()
+        await session.refresh(job)
+        await _execute_claimed_job(session, job)
 
 
 async def run_worker(poll_interval_seconds: float | None = None) -> None:

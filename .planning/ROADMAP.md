@@ -13,6 +13,7 @@ Maps TRD §20 (Phases 1–7) and PRD §14 (Releases R0–R4) cleanly, with the *
 - [x] **Phase 5: Context Optimization & Evals** - Add `pgvector` + configurable embeddings, ranking, dedup, compression, budgets, delta/cache, eval suite
 - [x] **Phase 6: Visual Intelligence & Analytics** - Cytoscape.js bounded subgraph UI, conflict resolution, context health & token analytics
 - [x] **Phase 7: Hardening & Production v1** - SCIP for TS, audit/retention/deletion, security & prompt-injection review, load tests, backups, runbooks
+- [x] **Phase 8: Local Dev Experience & Self-Serve Onboarding** - Dev login & providers endpoint, rich indexed demo seed, `local://` worker indexing, self-serve Connect Repo form
 
 ## Phase Summary
 
@@ -179,6 +180,7 @@ Plans:
 | 5. Context Optimization & Evals | 2/2 | Complete | 2026-12-30 |
 | 6. Visual Intelligence & Analytics | 3/3 | Complete | 2026-12-30 |
 | 7. Hardening & Production v1 | 3/3 | Complete | 2027-01-02 |
+| 8. Local Dev Experience & Self-Serve Onboarding | 1/1 | Complete | 2027-01-02 |
 
 ## Explicitly Deferred (Post-v1 / YAGNI)
 

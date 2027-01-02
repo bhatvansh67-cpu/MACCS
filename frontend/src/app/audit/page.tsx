@@ -20,6 +20,7 @@ function formatTimestamp(iso: string): string {
 export default function AuditPage() {
   const [orgId, setOrgId] = useState<string | null>(null);
   const [unauthenticated, setUnauthenticated] = useState(false);
+  const [devLoginEnabled, setDevLoginEnabled] = useState(false);
   const [action, setAction] = useState("");
   const [rows, setRows] = useState<AuditRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -35,6 +36,9 @@ export default function AuditPage() {
       .catch((e) => {
         if (e instanceof ApiError && e.status === 401) {
           setUnauthenticated(true);
+          apiFetch<{ dev_login_enabled: boolean }>("/api/v1/auth/providers")
+            .then((p) => setDevLoginEnabled(p.dev_login_enabled))
+            .catch(() => {});
         } else {
           setError(e instanceof Error ? e.message : "Failed to load account");
         }
@@ -77,12 +81,26 @@ export default function AuditPage() {
         <p className="mt-2 text-sm text-slate-400">
           Sign in with GitHub as an organization admin to view the audit log.
         </p>
-        <a
-          href={`${API_URL}/api/v1/auth/github`}
-          className="mt-6 inline-block rounded-lg bg-sky-500 px-5 py-2.5 text-sm font-medium text-slate-950 hover:bg-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-300"
-        >
-          Sign in with GitHub
-        </a>
+        <div className="mt-6 flex flex-wrap justify-center gap-3">
+          <a
+            href={`${API_URL}/api/v1/auth/github`}
+            className="inline-block rounded-lg bg-sky-500 px-5 py-2.5 text-sm font-medium text-slate-950 hover:bg-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-300"
+          >
+            Sign in with GitHub
+          </a>
+          {devLoginEnabled && (
+            <button
+              type="button"
+              onClick={async () => {
+                await apiFetch("/api/v1/auth/dev-login", { method: "POST" });
+                window.location.reload();
+              }}
+              className="rounded-lg border border-emerald-700 bg-emerald-950/50 px-5 py-2.5 text-sm font-medium text-emerald-200 hover:bg-emerald-900/60 focus:outline-none focus:ring-2 focus:ring-emerald-400"
+            >
+              Dev Sign-in (Demo)
+            </button>
+          )}
+        </div>
       </section>
     );
   }

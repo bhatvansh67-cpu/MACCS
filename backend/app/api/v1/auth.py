@@ -25,7 +25,13 @@ from app.models.identity import (
     User,
     UserSession,
 )
-from app.schemas.auth import ActorResponse, LogoutResponse, OrgMembershipSummary
+from app.schemas.auth import (
+    ActorResponse,
+    AuthProvidersResponse,
+    LogoutResponse,
+    OrgMembershipSummary,
+)
+from app.scripts.seed_dev import seed_database
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -79,6 +85,76 @@ async def _fetch_github_profile(access_token: str) -> dict[str, object]:
             status_code=status.HTTP_502_BAD_GATEWAY, detail="Invalid GitHub profile payload"
         )
     return data
+
+
+async def _user_actor_response(db: AsyncSession, user: User) -> ActorResponse:
+    memberships = (
+        await db.execute(
+            select(Organization, OrganizationMember.role)
+            .join(OrganizationMember, OrganizationMember.organization_id == Organization.id)
+            .where(OrganizationMember.user_id == user.id, Organization.deleted_at.is_(None))
+        )
+    ).all()
+    return ActorResponse(
+        kind="user",
+        user_id=user.id,
+        username=user.username,
+        display_name=user.display_name,
+        avatar_url=user.avatar_url,
+        organizations=[
+            OrgMembershipSummary(organization_id=org.id, name=org.name, slug=org.slug, role=role)
+            for org, role in memberships
+        ],
+    )
+
+
+@router.get("/providers", response_model=AuthProvidersResponse)
+async def get_auth_providers() -> AuthProvidersResponse:
+    settings = get_settings()
+    return AuthProvidersResponse(
+        github_oauth_enabled=bool(settings.github_client_id and settings.github_client_secret),
+        dev_login_enabled=(settings.env != "production" and settings.maccs_dev_seed),
+    )
+
+
+@router.post("/dev-login", response_model=ActorResponse)
+async def dev_login(
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),  # noqa: B008
+) -> ActorResponse:
+    settings = get_settings()
+    if settings.env == "production" or not settings.maccs_dev_seed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Dev login requires ENV!=production and MACCS_DEV_SEED=true",
+        )
+    await seed_database(db)
+    user = (
+        await db.execute(
+            select(User).where(User.username == "dev-owner", User.deleted_at.is_(None))
+        )
+    ).scalar_one()
+    raw_session, token_hash = generate_session_token()
+    db.add(
+        UserSession(
+            user_id=user.id,
+            token_hash=token_hash,
+            expires_at=_utcnow() + timedelta(seconds=settings.session_ttl_seconds),
+            user_agent=request.headers.get("User-Agent", "")[:500] or None,
+        )
+    )
+    await db.commit()
+    response.set_cookie(
+        key=settings.session_cookie_name,
+        value=raw_session,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="lax",
+        max_age=settings.session_ttl_seconds,
+        path="/",
+    )
+    return await _user_actor_response(db, user)
 
 
 @router.get("/github")
@@ -243,21 +319,4 @@ async def get_me(
 
     assert actor.user_id is not None
     user = (await db.execute(select(User).where(User.id == actor.user_id))).scalar_one()
-    memberships = (
-        await db.execute(
-            select(Organization, OrganizationMember.role)
-            .join(OrganizationMember, OrganizationMember.organization_id == Organization.id)
-            .where(OrganizationMember.user_id == user.id, Organization.deleted_at.is_(None))
-        )
-    ).all()
-    return ActorResponse(
-        kind="user",
-        user_id=user.id,
-        username=user.username,
-        display_name=user.display_name,
-        avatar_url=user.avatar_url,
-        organizations=[
-            OrgMembershipSummary(organization_id=org.id, name=org.name, slug=org.slug, role=role)
-            for org, role in memberships
-        ],
-    )
+    return await _user_actor_response(db, user)
