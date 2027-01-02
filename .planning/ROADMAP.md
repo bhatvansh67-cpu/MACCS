@@ -12,7 +12,7 @@ Maps TRD §20 (Phases 1–7) and PRD §14 (Releases R0–R4) cleanly, with the *
 - [x] **Phase 4: Sync, Invalidation & Impact** - Incremental diffing (incl. merges/force-push & same-repo PRs), NetworkX traversal, freshness engine, per-actor/task warnings & N-user/M-agent MVP Gate E2E
 - [x] **Phase 5: Context Optimization & Evals** - Add `pgvector` + configurable embeddings, ranking, dedup, compression, budgets, delta/cache, eval suite
 - [x] **Phase 6: Visual Intelligence & Analytics** - Cytoscape.js bounded subgraph UI, conflict resolution, context health & token analytics
-- [ ] **Phase 7: Hardening & Production v1** - SCIP for TS, audit/retention/deletion, security & prompt-injection review, load tests, backups, runbooks
+- [x] **Phase 7: Hardening & Production v1** - SCIP for TS, audit/retention/deletion, security & prompt-injection review, load tests, backups, runbooks
 
 ## Phase Summary
 
@@ -160,13 +160,13 @@ Plans:
 
 Plans:
 **Wave 1**
-- [ ] 07-01: Searchable/exportable audit log, retention policies, tombstoning & erasure (Alembic 0005)
+- [x] 07-01: Searchable/exportable audit log, retention policies, tombstoning & erasure (Alembic 0005)
 
 **Wave 2** *(blocked on Wave 1)*
-- [ ] 07-02: Optional SCIP JSON edges, security headers/rate limit, prompt-injection regression tests
+- [x] 07-02: Optional SCIP JSON edges, security headers/rate limit, prompt-injection regression tests
 
 **Wave 3** *(blocked on Wave 2)*
-- [ ] 07-03: Playwright+axe E2E, audit UI, load test, runbooks & CI gate
+- [x] 07-03: Playwright+axe E2E, audit UI, load test, runbooks & CI gate
 
 ## Progress
 
@@ -178,7 +178,7 @@ Plans:
 | 4. Sync, Invalidation & Impact | 3/3 | Complete | 2026-12-30 |
 | 5. Context Optimization & Evals | 2/2 | Complete | 2026-12-30 |
 | 6. Visual Intelligence & Analytics | 3/3 | Complete | 2026-12-30 |
-| 7. Hardening & Production v1 | 0/3 | Planned | - |
+| 7. Hardening & Production v1 | 3/3 | Complete | 2027-01-02 |
 
 ## Explicitly Deferred (Post-v1 / YAGNI)
 

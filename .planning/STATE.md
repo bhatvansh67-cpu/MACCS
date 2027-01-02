@@ -1,61 +1,46 @@
 ---
 gsd_state_version: "1.0"
 milestone: v1
-milestone_name: / YAGNI)
+milestone_name: "MACCS / SCI v1"
 current_phase: 7
 current_phase_name: Hardening & Production v1
-status: planned
-stopped_at: Phase 7 planned (07-01, 07-02, 07-03)
-last_updated: "2026-12-30T17:12:00Z"
-last_activity: 2026-12-30
-last_activity_desc: Phase 6 planned (3 waves, 6 tasks)
+status: complete
+stopped_at: All 7 phases complete (07-01, 07-02, 07-03 verified)
+last_updated: "2027-01-02T09:35:00Z"
+last_activity: 2027-01-02
+last_activity_desc: Phase 7 completed (Playwright+axe E2E fixed & passing, CI updated, summaries & verification written)
 progress:
   total_phases: 7
-  completed_phases: 6
-  total_plans: 11
-  completed_plans: 11
-  percent: 86
+  completed_phases: 7
+  total_plans: 14
+  completed_plans: 14
+  percent: 100
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-30)
+See: .planning/PROJECT.md
 
 **Core value:** Persistent, branch- and commit-aware shared project intelligence across multiple developers and AI coding agents without stale assumptions or context loss.
-**Current focus:** Phase 4 — Sync, Invalidation & Impact (MVP Gate)
+**Current focus:** Milestone v1 complete — all 7 phases implemented and verified.
 
 ## Current Position
 
-Phase: 5 (Context Optimization & Evals) — READY TO EXECUTE
-Plan: 0 of 2 in current phase
-Status: Ready to execute
-Last activity: 2026-12-30 — Phase 5 planned (2 waves, 5 tasks)
+Phase: 7 of 7 (Hardening & Production v1) — COMPLETE
+Plan: 3 of 3 in Phase 7 complete
+Status: Complete (v1)
+Last activity: 2027-01-02 — Phase 7 E2E/a11y fixes verified, CI updated, summaries written
 
-Progress: [░░░░░░░░░░] 0%
+Progress: [██████████] 100%
 
-## Accumulated Context
+## Verification Snapshot
 
-### Decisions
+- Backend: `ruff check .` PASS, `ruff format --check .` PASS (102 files), `mypy app` PASS (78 files), `pytest -q` PASS (**46 passed**)
+- Frontend: `npm run typecheck` PASS, `npm run build` PASS, `npm run e2e` PASS (**1 passed**, 0 serious/critical `axe-core` violations)
+- Load test (`07-LOAD.md`): `entities=3000 standard_p95_s=0.021 cached_p95_s=0.012 subgraph_max_s=0.154 pass=True`
 
-- **Product / Engine:** MACCS / SCI (self-hosted Docker Compose first, multi-tenant `organization_id` preserved)
-- **MVP Languages & Retrieval:** Tree-sitter TypeScript/JavaScript (`ts`, `tsx`, `js`, `jsx`, `mjs`, `cjs`) + exact file/symbol & PostgreSQL FTS (`pgvector` deferred to Phase 5)
-- **Auth & MCP:** GitHub OAuth cookie sessions + hashed `maccs_ak_` agent API keys + centralized app-layer AuthZ (`404` across tenants); thin `FastMCP` over Streamable HTTP (`/mcp`) and `stdio`
-- **Phase 4 Sync & Impact (`D-01`–`D-12`):** Snapshot SHA-256 diff + parent AST reuse (no `git` binary), same-repo `pull_request` sync (`ignored_fork_pr` guard), NetworkX 0-1 hop reverse-dependency traversal (`max_depth=3` hard / `1` body-only), 5-state `FreshnessStatus` preserving `VerificationStatus`, per-actor/per-task `ImpactAcknowledgement` (`0002_impact_acknowledgements`), Next.js freshness/impact badges, and parameterized `N`-user × `M`-agent (`(3,3)`, `(4,5)`) MVP Gate E2E suite.
+## Blockers/Concerns
 
-### Pending Todos
-
-None yet.
-
-### Blockers/Concerns
-
-- Host lacks local Docker Desktop; SQLite (`aiosqlite`) runs fast local pytest & Alembic round-trips while GitHub Actions CI runs `postgres:17-alpine`.
-
-## Session Continuity
-
-Last session: 2026-12-30 21:55
-Stopped at: Phase 4 context gathered, researched, planned (04-01, 04-02, 04-03), and verified
-Resume file: .planning/phases/04-sync-invalidation-and-impact/04-01-PLAN.md
-
-
+- Local host lacks Docker Desktop; live PostgreSQL `0001`–`0005` migration round-trips and `FOR UPDATE SKIP LOCKED` concurrency run in `.github/workflows/ci.yml` (`postgres:17-alpine`).
