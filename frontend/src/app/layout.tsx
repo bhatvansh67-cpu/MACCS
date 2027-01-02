@@ -12,12 +12,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en">
       <body className="min-h-screen antialiased">
-        <header className="border-b border-slate-800 bg-slate-950/80 px-6 py-3">
-          <div className="mx-auto flex max-w-6xl items-center justify-between">
+        <header className="sticky top-0 z-20 border-b border-slate-800/90 bg-[#090d14]/90 px-6 py-3 backdrop-blur">
+          <div className="mx-auto flex max-w-6xl items-center justify-between gap-4">
             <Link
               href="/"
-              className="text-base font-semibold tracking-tight text-white focus:outline-none focus:ring-2 focus:ring-sky-500 rounded"
+              className="flex items-center gap-2 rounded text-base font-semibold tracking-tight text-white focus:outline-none focus:ring-2 focus:ring-sky-400"
             >
+              <span className="inline-block h-2 w-2 rounded-full bg-sky-400" aria-hidden="true" />
               MACCS <span className="font-normal text-slate-400">/ SCI</span>
             </Link>
             <NavBar />

@@ -96,6 +96,26 @@ def create_app() -> FastAPI:
             status.HTTP_503_SERVICE_UNAVAILABLE, "database_unavailable", "Database is not ready"
         )
 
+    @app.get("/.well-known/oauth-protected-resource", tags=["auth"])
+    async def oauth_protected_resource(request: Request) -> dict[str, object]:
+        base = str(request.base_url).rstrip("/")
+        return {
+            "resource": f"{base}/mcp",
+            "authorization_servers": [base],
+            "bearer_methods_supported": ["header"],
+        }
+
+    @app.get("/.well-known/oauth-authorization-server", tags=["auth"])
+    async def oauth_authorization_server(request: Request) -> dict[str, object]:
+        base = str(request.base_url).rstrip("/")
+        return {
+            "issuer": base,
+            "authorization_endpoint": f"{base}/api/v1/auth/github",
+            "token_endpoint": f"{base}/api/v1/auth/github/callback",
+            "response_types_supported": ["code"],
+            "token_endpoint_auth_methods_supported": ["none"],
+        }
+
     app.include_router(api_v1_router)
     app.mount("/mcp", build_streamable_http_app(app))
     return app

@@ -14,6 +14,7 @@ Maps TRD §20 (Phases 1–7) and PRD §14 (Releases R0–R4) cleanly, with the *
 - [x] **Phase 6: Visual Intelligence & Analytics** - Cytoscape.js bounded subgraph UI, conflict resolution, context health & token analytics
 - [x] **Phase 7: Hardening & Production v1** - SCIP for TS, audit/retention/deletion, security & prompt-injection review, load tests, backups, runbooks
 - [x] **Phase 8: Local Dev Experience & Self-Serve Onboarding** - Dev login & providers endpoint, rich indexed demo seed, `local://` worker indexing, self-serve Connect Repo form
+- [x] **Phase 9: Zero-Friction UX & Automatic Agent Flow** - GitHub repo dropdown picker, 1-click Copy MCP Config + lightweight OAuth discovery, automatic agent rules (`AGENTS.md` / `CLAUDE.md` / `maccs.mdc`)
 
 ## Phase Summary
 
@@ -181,6 +182,7 @@ Plans:
 | 6. Visual Intelligence & Analytics | 3/3 | Complete | 2026-12-30 |
 | 7. Hardening & Production v1 | 3/3 | Complete | 2027-01-02 |
 | 8. Local Dev Experience & Self-Serve Onboarding | 1/1 | Complete | 2027-01-02 |
+| 9. Zero-Friction UX & Automatic Agent Flow | 1/1 | Complete | 2027-01-02 |
 
 ## Explicitly Deferred (Post-v1 / YAGNI)
 

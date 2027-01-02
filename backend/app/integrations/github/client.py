@@ -2,6 +2,7 @@
 
 import time
 from pathlib import Path
+from typing import Any
 
 import httpx
 import jwt
@@ -67,6 +68,24 @@ class GitHubAppClient:
         if not isinstance(token, str) or not token:
             raise GitHubClientError("GitHub response missing installation token", retryable=True)
         return token
+
+    async def list_installation_repositories(self, installation_id: str) -> list[dict[str, Any]]:
+        token = await self.get_installation_token(installation_id)
+        url = f"{self._api_base_url}/installation/repositories?per_page=100"
+        async with httpx.AsyncClient(timeout=self._timeout) as client:
+            resp = await client.get(
+                url,
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Accept": "application/vnd.github+json",
+                },
+            )
+        if resp.status_code >= 400:
+            raise GitHubClientError(
+                f"GitHub repositories listing failed ({resp.status_code})", retryable=True
+            )
+        repos = resp.json().get("repositories")
+        return list(repos) if isinstance(repos, list) else []
 
     async def download_tarball(
         self,

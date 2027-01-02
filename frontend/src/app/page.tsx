@@ -2,27 +2,35 @@
 
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import { API_URL, Actor, ApiError, Repository, apiFetch } from "@/lib/api";
+import {
+  API_URL,
+  Actor,
+  ApiError,
+  Repository,
+  apiFetch,
+  formatRelativeTime,
+  loadAgentsWithKeys,
+} from "@/lib/api";
+
+interface GitHubAppRepo {
+  organization_id: string;
+  provider_repo_id: string;
+  owner: string;
+  name: string;
+  full_name: string;
+  default_branch: string;
+  visibility: string;
+}
 
 interface AuthProviders {
   github_oauth_enabled: boolean;
   dev_login_enabled: boolean;
 }
 
-interface AgentItem {
-  id: string;
-  organization_id: string;
-  name: string;
-  client_type: string;
-  is_active: boolean;
-}
-
-interface AgentKeyItem {
-  id: string;
-  name: string;
-  key_prefix: string;
-  scopes: string[];
-  revoked_at: string | null;
+function statusPillClass(status: string): string {
+  if (status === "indexed") return "border-emerald-500/30 bg-emerald-500/10 text-emerald-300";
+  if (status === "failed") return "border-rose-500/30 bg-rose-500/10 text-rose-300";
+  return "border-amber-500/30 bg-amber-500/10 text-amber-300";
 }
 
 export default function HomePage() {
@@ -32,24 +40,20 @@ export default function HomePage() {
     dev_login_enabled: false,
   });
   const [repos, setRepos] = useState<Repository[]>([]);
-  const [agents, setAgents] = useState<AgentItem[]>([]);
-  const [keysByAgent, setKeysByAgent] = useState<Record<string, AgentKeyItem[]>>({});
+  const [githubRepos, setGithubRepos] = useState<GitHubAppRepo[]>([]);
+  const [selectedGithubRepo, setSelectedGithubRepo] = useState("");
+  const [latestPing, setLatestPing] = useState<string | null>(null);
+  const [keysForbidden, setKeysForbidden] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Connect Repository form state
   const [showRepoForm, setShowRepoForm] = useState(false);
   const [repoOwner, setRepoOwner] = useState("");
   const [repoName, setRepoName] = useState("");
   const [repoBranch, setRepoBranch] = useState("main");
   const [localPath, setLocalPath] = useState("");
   const [submittingRepo, setSubmittingRepo] = useState(false);
-
-  // Agent Key form state
-  const [agentName, setAgentName] = useState("");
-  const [issuedKey, setIssuedKey] = useState<string | null>(null);
-  const [submittingAgent, setSubmittingAgent] = useState(false);
 
   const loadWorkspace = useCallback(async () => {
     const [provRes, meRes] = await Promise.allSettled([
@@ -66,24 +70,17 @@ export default function HomePage() {
       return;
     }
     setActor(meRes.value);
-    const [repoPage, agentPage] = await Promise.allSettled([
+    const [repoPage, agentResult, ghPage] = await Promise.allSettled([
       apiFetch<{ items: Repository[] }>("/api/v1/repositories"),
-      apiFetch<{ items: AgentItem[] }>("/api/v1/agents"),
+      loadAgentsWithKeys(),
+      apiFetch<{ configured: boolean; repos: GitHubAppRepo[] }>("/api/v1/github/repos"),
     ]);
+
     if (repoPage.status === "fulfilled") setRepos(repoPage.value.items);
-    if (agentPage.status === "fulfilled") {
-      setAgents(agentPage.value.items);
-      const entries = await Promise.all(
-        agentPage.value.items.map(async (ag) => {
-          try {
-            const ks = await apiFetch<AgentKeyItem[]>(`/api/v1/agents/${ag.id}/keys`);
-            return [ag.id, ks] as const;
-          } catch {
-            return [ag.id, [] as AgentKeyItem[]] as const;
-          }
-        })
-      );
-      setKeysByAgent(Object.fromEntries(entries));
+    if (ghPage.status === "fulfilled") setGithubRepos(ghPage.value.repos);
+    if (agentResult.status === "fulfilled") {
+      setLatestPing(agentResult.value.latestUsedAt);
+      setKeysForbidden(agentResult.value.keysForbidden);
     }
   }, []);
 
@@ -98,6 +95,39 @@ export default function HomePage() {
       await loadWorkspace();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Dev sign-in failed");
+    }
+  }
+
+  async function handleConnectGithubPick() {
+    const picked = githubRepos.find((r) => r.provider_repo_id === selectedGithubRepo);
+    if (!picked) return;
+    setSubmittingRepo(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const created = await apiFetch<Repository>("/api/v1/repositories", {
+        method: "POST",
+        body: JSON.stringify({
+          organization_id: picked.organization_id,
+          provider_repo_id: picked.provider_repo_id,
+          owner: picked.owner,
+          name: picked.name,
+          default_branch: picked.default_branch,
+          visibility: picked.visibility,
+        }),
+      });
+      await apiFetch(`/api/v1/repositories/${created.id}/index`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      setSelectedGithubRepo("");
+      setShowRepoForm(false);
+      setNotice(`Connected ${picked.full_name} and triggered indexing.`);
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to connect GitHub repository");
+    } finally {
+      setSubmittingRepo(false);
     }
   }
 
@@ -143,60 +173,22 @@ export default function HomePage() {
     }
   }
 
-  async function handleCreateAgentWithKey(e: FormEvent) {
-    e.preventDefault();
-    const orgId = actor?.organizations[0]?.organization_id;
-    if (!orgId || !agentName.trim()) return;
-    setSubmittingAgent(true);
-    setError(null);
-    setIssuedKey(null);
-    try {
-      const ag = await apiFetch<AgentItem>("/api/v1/agents", {
-        method: "POST",
-        body: JSON.stringify({ organization_id: orgId, name: agentName.trim(), client_type: "mcp" }),
-      });
-      const key = await apiFetch<{ api_key: string }>(`/api/v1/agents/${ag.id}/keys`, {
-        method: "POST",
-        body: JSON.stringify({ name: "default", scopes: ["*"] }),
-      });
-      setIssuedKey(key.api_key);
-      setAgentName("");
-      await loadWorkspace();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create agent key");
-    } finally {
-      setSubmittingAgent(false);
-    }
-  }
-
-  async function handleRevokeKey(agentId: string, keyId: string) {
-    try {
-      await fetch(`${API_URL}/api/v1/agents/${agentId}/keys/${keyId}`, {
-        method: "DELETE",
-        credentials: "include",
-      });
-      await loadWorkspace();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to revoke key");
-    }
-  }
-
   if (loading) {
     return <p className="text-sm text-slate-400">Loading workspace...</p>;
   }
 
   if (!actor) {
     return (
-      <section className="mx-auto mt-16 max-w-md rounded-xl border border-slate-800 bg-slate-900/60 p-8 text-center">
+      <section className="mx-auto mt-16 max-w-md rounded-xl border border-slate-800 bg-[#0f1623] p-8 text-center">
         <h1 className="text-xl font-semibold text-white">Sign in to MACCS</h1>
         <p className="mt-2 text-sm text-slate-400">
-          Connect with GitHub to inspect repositories, shared context, and agent checkpoints.
+          Shared team memory and dependency GPS for your AI editors.
         </p>
         <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
           {providers.github_oauth_enabled && (
             <a
               href={`${API_URL}/api/v1/auth/github`}
-              className="inline-block rounded-lg bg-sky-500 px-5 py-2.5 text-sm font-medium text-slate-950 hover:bg-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-300"
+              className="inline-block rounded-lg bg-sky-400 px-5 py-2.5 text-sm font-semibold text-[#090d14] hover:bg-sky-300 focus:outline-none focus:ring-2 focus:ring-sky-300"
             >
               Sign in with GitHub
             </a>
@@ -205,7 +197,7 @@ export default function HomePage() {
             <button
               type="button"
               onClick={handleDevLogin}
-              className="rounded-lg border border-emerald-700 bg-emerald-950/50 px-5 py-2.5 text-sm font-medium text-emerald-200 hover:bg-emerald-900/60 focus:outline-none focus:ring-2 focus:ring-emerald-400"
+              className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-5 py-2.5 text-sm font-medium text-emerald-200 hover:bg-emerald-500/20 focus:outline-none focus:ring-2 focus:ring-emerald-400"
             >
               Dev Sign-in (Demo)
             </button>
@@ -216,11 +208,13 @@ export default function HomePage() {
     );
   }
 
+  const attentionRepos = repos.filter((r) => r.index_status !== "indexed");
+
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold text-white">Repositories</h1>
+          <h1 className="text-2xl font-semibold tracking-tight text-white">Mission Control</h1>
           <p className="text-sm text-slate-400">
             Signed in as <span className="text-slate-200">{actor.username ?? actor.kind}</span>
           </p>
@@ -229,9 +223,9 @@ export default function HomePage() {
           <button
             type="button"
             onClick={() => setShowRepoForm((v) => !v)}
-            className="rounded-md bg-sky-500 px-3 py-1.5 text-xs font-medium text-slate-950 hover:bg-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-300"
+            className="rounded-lg bg-sky-400 px-3.5 py-2 text-xs font-semibold text-[#090d14] hover:bg-sky-300 focus:outline-none focus:ring-2 focus:ring-sky-300"
           >
-            {showRepoForm ? "Close" : "Connect Repository"}
+            {showRepoForm ? "Close" : "+ Connect Repository"}
           </button>
           <button
             type="button"
@@ -240,186 +234,208 @@ export default function HomePage() {
               setActor(null);
               setRepos([]);
             }}
-            className="rounded-md border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:border-slate-500 hover:text-white focus:outline-none focus:ring-2 focus:ring-sky-400"
+            className="rounded-lg border border-slate-800 bg-[#0f1623] px-3 py-2 text-xs text-slate-300 hover:border-slate-600 hover:text-white focus:outline-none focus:ring-2 focus:ring-sky-400"
           >
             Sign out
           </button>
         </div>
       </div>
 
+      {repos.length > 0 && (
+        <div
+          className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
+            attentionRepos.length === 0
+              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+              : "border-amber-500/30 bg-amber-500/10 text-amber-200"
+          }`}
+        >
+          {attentionRepos.length === 0 ? (
+            <span>✓ All {repos.length} repositories indexed — open any workspace to review conflicts or impact warnings.</span>
+          ) : (
+            <>
+              <span>
+                {attentionRepos.length} repositor{attentionRepos.length === 1 ? "y" : "ies"} pending or needing re-index.
+              </span>
+              <Link
+                href={`/repos/${attentionRepos[0].id}`}
+                className="text-xs font-semibold text-white underline-offset-2 hover:underline"
+              >
+                Inspect {attentionRepos[0].full_name} &rarr;
+              </Link>
+            </>
+          )}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#0f1623] px-4 py-3 text-xs">
+        <div className="flex items-center gap-2 text-slate-300">
+          <span
+            aria-hidden="true"
+            className={latestPing ? "text-emerald-400" : keysForbidden ? "text-slate-400" : "text-amber-400"}
+          >
+            {latestPing ? "●" : "○"}
+          </span>
+          {latestPing ? (
+            <span>
+              AI editor connected — last MCP ping <span className="text-white">{formatRelativeTime(latestPing)}</span>
+            </span>
+          ) : keysForbidden ? (
+            <span>Ask an org admin to check editor key status, or open Settings for rule templates.</span>
+          ) : (
+            <span>Connect your AI editor in ~30 seconds to enable silent sync and checkpoints.</span>
+          )}
+        </div>
+        <Link
+          href="/settings"
+          className="font-medium text-sky-400 hover:text-sky-300 focus:outline-none focus:underline"
+        >
+          {latestPing ? "Manage editors" : "Connect editor →"}
+        </Link>
+      </div>
+
       {notice && (
-        <p role="status" className="rounded-lg border border-emerald-800 bg-emerald-950/40 p-3 text-xs text-emerald-200">
+        <p role="status" className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-200">
           {notice}
         </p>
       )}
       {error && (
-        <div role="alert" className="rounded-lg border border-rose-800 bg-rose-950/40 p-3 text-sm text-rose-200">
+        <div role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200">
           {error}
         </div>
       )}
 
       {showRepoForm && (
-        <form
-          onSubmit={handleConnectRepo}
-          className="grid gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4 sm:grid-cols-2"
-        >
-          <label className="text-xs text-slate-300">
-            Owner / Org
-            <input
-              required
-              value={repoOwner}
-              onChange={(e) => setRepoOwner(e.target.value)}
-              placeholder="e.g. maccs-dev"
-              className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-sky-400"
-            />
-          </label>
-          <label className="text-xs text-slate-300">
-            Repository Name
-            <input
-              required
-              value={repoName}
-              onChange={(e) => setRepoName(e.target.value)}
-              placeholder="e.g. my-ts-app"
-              className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-sky-400"
-            />
-          </label>
-          <label className="text-xs text-slate-300">
-            Default Branch
-            <input
-              value={repoBranch}
-              onChange={(e) => setRepoBranch(e.target.value)}
-              className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-sky-400"
-            />
-          </label>
-          {providers.dev_login_enabled && (
+        <div className="space-y-4 rounded-xl border border-slate-800 bg-[#0f1623] p-5">
+          {githubRepos.length > 0 && (
+            <div className="flex flex-wrap items-end gap-2 border-b border-slate-800 pb-4">
+              <label className="flex-1 text-xs text-slate-300">
+                Pick from GitHub App
+                <select
+                  value={selectedGithubRepo}
+                  onChange={(e) => setSelectedGithubRepo(e.target.value)}
+                  className="mt-1 w-full rounded-md border border-slate-700 bg-[#090d14] px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-sky-400"
+                >
+                  <option value="">Select a repository...</option>
+                  {githubRepos.map((g) => (
+                    <option key={g.provider_repo_id} value={g.provider_repo_id}>
+                      {g.full_name} ({g.default_branch})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                disabled={submittingRepo || !selectedGithubRepo}
+                onClick={handleConnectGithubPick}
+                className="rounded-md bg-emerald-400 px-4 py-2 text-xs font-semibold text-[#090d14] hover:bg-emerald-300 disabled:opacity-50"
+              >
+                Connect &amp; Index
+              </button>
+            </div>
+          )}
+          <form onSubmit={handleConnectRepo} className="grid gap-3 sm:grid-cols-2">
             <label className="text-xs text-slate-300">
-              Local folder path (dev only, optional)
+              Owner / Org
               <input
-                value={localPath}
-                onChange={(e) => setLocalPath(e.target.value)}
-                placeholder="C:/path/to/ts-repo"
-                className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-sky-400"
+                required
+                value={repoOwner}
+                onChange={(e) => setRepoOwner(e.target.value)}
+                placeholder="e.g. maccs-dev"
+                className="mt-1 w-full rounded-md border border-slate-700 bg-[#090d14] px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-sky-400"
               />
             </label>
-          )}
-          <div className="sm:col-span-2">
+            <label className="text-xs text-slate-300">
+              Repository Name
+              <input
+                required
+                value={repoName}
+                onChange={(e) => setRepoName(e.target.value)}
+                placeholder="e.g. my-ts-app"
+                className="mt-1 w-full rounded-md border border-slate-700 bg-[#090d14] px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-sky-400"
+              />
+            </label>
+            <label className="text-xs text-slate-300">
+              Default Branch
+              <input
+                value={repoBranch}
+                onChange={(e) => setRepoBranch(e.target.value)}
+                className="mt-1 w-full rounded-md border border-slate-700 bg-[#090d14] px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-sky-400"
+              />
+            </label>
+            {providers.dev_login_enabled && (
+              <label className="text-xs text-slate-300">
+                Local folder path (dev only, optional)
+                <input
+                  value={localPath}
+                  onChange={(e) => setLocalPath(e.target.value)}
+                  placeholder="C:/path/to/ts-repo"
+                  className="mt-1 w-full rounded-md border border-slate-700 bg-[#090d14] px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-sky-400"
+                />
+              </label>
+            )}
+            <div className="sm:col-span-2">
+              <button
+                type="submit"
+                disabled={submittingRepo}
+                className="rounded-md bg-sky-400 px-4 py-2 text-xs font-semibold text-[#090d14] hover:bg-sky-300 disabled:opacity-50"
+              >
+                {submittingRepo ? "Registering..." : "Register Repository"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      <section aria-labelledby="repos-heading" className="space-y-3">
+        <h2 id="repos-heading" className="text-base font-semibold text-white">
+          Repositories ({repos.length})
+        </h2>
+        {repos.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-800 bg-[#0f1623]/40 p-10 text-center text-sm text-slate-400">
+            <p>No repositories connected yet.</p>
             <button
-              type="submit"
-              disabled={submittingRepo}
-              className="rounded-md bg-sky-500 px-4 py-1.5 text-xs font-medium text-slate-950 hover:bg-sky-400 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-sky-300"
+              type="button"
+              onClick={() => setShowRepoForm(true)}
+              className="mt-4 rounded-lg bg-sky-400 px-4 py-2 text-xs font-semibold text-[#090d14] hover:bg-sky-300"
             >
-              {submittingRepo ? "Registering..." : "Register Repository"}
+              Connect Repository
             </button>
           </div>
-        </form>
-      )}
-
-      {repos.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-slate-800 p-10 text-center text-sm text-slate-400">
-          No repositories connected yet. Click <span className="text-slate-200">Connect Repository</span> above to add one.
-        </div>
-      ) : (
-        <div className="overflow-hidden rounded-xl border border-slate-800">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-slate-900 text-xs uppercase text-slate-400">
-              <tr>
-                <th className="px-4 py-3">Repository</th>
-                <th className="px-4 py-3">Default Branch</th>
-                <th className="px-4 py-3">Index Status</th>
-                <th className="px-4 py-3">Last Indexed Commit</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800 bg-slate-950/40">
-              {repos.map((repo) => (
-                <tr key={repo.id} className="hover:bg-slate-900/50">
-                  <td className="px-4 py-3 font-medium">
-                    <Link
-                      href={`/repos/${repo.id}`}
-                      className="text-sky-400 hover:text-sky-300 focus:outline-none focus:underline"
-                    >
+        ) : (
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {repos.map((repo) => (
+              <Link
+                key={repo.id}
+                href={`/repos/${repo.id}`}
+                className="group flex flex-col justify-between gap-4 rounded-xl border border-slate-800 bg-[#0f1623] p-5 transition-colors hover:border-sky-500/50 focus:outline-none focus:ring-2 focus:ring-sky-400"
+              >
+                <div className="space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="truncate font-semibold text-white group-hover:text-sky-300">
                       {repo.full_name}
-                    </Link>
-                  </td>
-                  <td className="px-4 py-3 text-slate-300">{repo.default_branch}</td>
-                  <td className="px-4 py-3">
-                    <span className="rounded bg-slate-800 px-2 py-0.5 text-xs text-slate-200">
+                    </span>
+                    <span
+                      className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium ${statusPillClass(repo.index_status)}`}
+                    >
                       {repo.index_status}
                     </span>
-                  </td>
-                  <td className="px-4 py-3 font-mono text-xs text-slate-400">
-                    {repo.last_indexed_commit ? repo.last_indexed_commit.slice(0, 10) : "—"}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      <section aria-labelledby="agents-heading" className="space-y-3">
-        <h2 id="agents-heading" className="text-lg font-medium text-white">
-          Agent API Keys
-        </h2>
-        <form onSubmit={handleCreateAgentWithKey} className="flex flex-wrap items-center gap-2">
-          <input
-            aria-label="New agent name"
-            value={agentName}
-            onChange={(e) => setAgentName(e.target.value)}
-            placeholder="Agent name (e.g. cursor-dev)"
-            className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-400"
-          />
-          <button
-            type="submit"
-            disabled={submittingAgent || !agentName.trim()}
-            className="rounded-md border border-sky-700 px-3 py-1.5 text-xs font-medium text-sky-200 hover:bg-sky-950 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-sky-400"
-          >
-            {submittingAgent ? "Creating..." : "Create Agent & Key"}
-          </button>
-        </form>
-
-        {issuedKey && (
-          <div className="rounded-lg border border-emerald-700 bg-emerald-950/40 p-3 text-xs text-emerald-200">
-            <p className="font-medium">Save this API key now (shown once):</p>
-            <code className="mt-1 block break-all font-mono text-white">{issuedKey}</code>
-          </div>
-        )}
-
-        {agents.length === 0 ? (
-          <p className="text-xs text-slate-400">No MCP agents registered yet.</p>
-        ) : (
-          <ul className="space-y-2">
-            {agents.map((ag) => (
-              <li
-                key={ag.id}
-                className="rounded-lg border border-slate-800 bg-slate-900/50 p-3 text-xs text-slate-300"
-              >
-                <div className="font-medium text-white">
-                  {ag.name} <span className="text-slate-400">({ag.client_type})</span>
-                </div>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {(keysByAgent[ag.id] ?? []).map((k) => (
-                    <span
-                      key={k.id}
-                      className="inline-flex items-center gap-2 rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono"
-                    >
-                      <span>maccs_ak_{k.key_prefix}</span>
-                      {k.revoked_at ? (
-                        <span className="text-slate-500">revoked</span>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => handleRevokeKey(ag.id, k.id)}
-                          className="text-rose-300 hover:text-rose-200 focus:outline-none focus:underline"
-                        >
-                          Revoke
-                        </button>
-                      )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-slate-400">
+                    <span className="rounded border border-slate-800 bg-[#090d14] px-2 py-0.5 text-slate-300">
+                      {repo.default_branch}
                     </span>
-                  ))}
+                    <span>
+                      {repo.last_indexed_commit ? repo.last_indexed_commit.slice(0, 8) : "unindexed"}
+                    </span>
+                  </div>
                 </div>
-              </li>
+                <div className="flex items-center justify-between border-t border-slate-800/80 pt-3 text-xs text-slate-400">
+                  <span>{repo.visibility}</span>
+                  <span className="text-sky-400 group-hover:text-sky-300">Open workspace &rarr;</span>
+                </div>
+              </Link>
             ))}
-          </ul>
+          </div>
         )}
       </section>
     </div>
